@@ -20,6 +20,8 @@ For the full breakdown of each member's tasks and deliverables, see **[`RESPONSI
 
 ## Project Documents & Presentations
 
+- **Implementation Plan (Dec 3 – Jan 5):** [`docs/IMPLEMENTATION_PLAN.md`](./docs/IMPLEMENTATION_PLAN.md) — Detailed 34-day sprint schedule, tech stack, service architecture, and per-member daily tasks.
+
 All course presentation decks are stored in [`docs/presentations/`](./docs/presentations/):
 
 | Document | Slides | Description |
@@ -37,6 +39,7 @@ All course presentation decks are stored in [`docs/presentations/`](./docs/prese
 ├── RESPONSIBILITIES.md
 ├── .gitignore
 └── docs/
+    ├── IMPLEMENTATION_PLAN.md
     └── presentations/
         ├── Restaurant_SaaS_Requirements_Analysis.pdf
         ├── Restaurant_SaaS_Architecture_and_Demo.pdf
