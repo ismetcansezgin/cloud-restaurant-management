@@ -31,6 +31,25 @@ All course presentation decks are stored in [`docs/presentations/`](./docs/prese
 | [Restaurant_SaaS_Requirements.pptx](./docs/presentations/Restaurant_SaaS_Requirements.pptx) | 16 | PowerPoint slide deck including team roster, speaker notes, and embedded 1-minute order-flow demo video. |
 | [Restaurant_SaaS_Requirements_NoQR.pdf](./docs/presentations/Restaurant_SaaS_Requirements_NoQR.pdf) | 14 | Initial baseline Requirements Analysis specification prior to the QR self-ordering expansion. |
 
+## Implementation Progress
+
+### Day 01 — Monorepo Setup, Toolchain Pinning & API Contract Freeze (Dec 3, 2026)
+
+Day 01 established the shared monorepo foundation, Git workflow, runtime toolchains, and a frozen cross-service REST/WebSocket API contract so all 4 team members can build services and frontend views in parallel without integration drift.
+
+- **Monorepo Scaffolding & Git Workflow (`@aydin-eng` — `dev`):**
+  - Initialized the monorepo layout (`services/`, `frontend/`, `infra/nginx/`, `k8s/`, `tests/`) covering all 6 backend microservices (`auth-service`, `menu-stock-service`, `order-service`, `realtime-gateway`, `stock-worker`, `billing-reports-service`) and `services/shared/`.
+  - Added repository workflow guidelines ([`CONTRIBUTING.md`](./CONTRIBUTING.md)), code ownership rules ([`.github/CODEOWNERS`](./.github/CODEOWNERS)), PR template ([`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md)), shared environment template ([`.env.example`](./.env.example)), and the initial billing/reports contract draft ([`docs/billing-reports-contract-draft.md`](./docs/billing-reports-contract-draft.md)).
+- **Frontend Route Map & Node Toolchain (`@Metehan29` — PR #1, merged into `dev`):**
+  - Mapped all role-based frontend routes (Auth, Waiter Table/Order, Kitchen Display System, Customer QR Self-Ordering, Cashier, and Manager dashboards) in [`frontend/ROUTES.md`](./frontend/ROUTES.md).
+  - Pinned Node.js 20+ via [`frontend/.nvmrc`](./frontend/.nvmrc) and [`frontend/.node-version`](./frontend/.node-version), and completed frontend review of the billing/reports API contract.
+- **Auth, Menu, RLS Contracts & Python Toolchain (`@Nizco07` — PR #2, merged into `dev`):**
+  - Pinned Python 3.12 and backend dependencies ([`.python-version`](./.python-version), [`pyproject.toml`](./pyproject.toml), [`requirements.txt`](./requirements.txt), [`requirements-dev.txt`](./requirements-dev.txt)).
+  - Specified the PostgreSQL 16 multi-tenant **Row-Level Security (RLS)** isolation strategy (`NFR-4`, `NFR-11`) and the Auth/RBAC, Menu, Table Plan, Stock, and Audit Log REST contracts in [`docs/api-contract.md`](./docs/api-contract.md).
+- **Order, QR, KDS, WebSocket, Stock Worker & Contract Freeze (`@ismetcansezgin` — PR #3, merged into `dev`):**
+  - Completed [`docs/api-contract.md`](./docs/api-contract.md) with `order-service` (`Idempotency-Key` + SHA-256 request hashing, atomic conditional stock reservation, Waiter & Customer QR ordering, KDS FIFO lifecycle & cancellation stock restore), `realtime-gateway` (`WSS /ws` tenant-isolated rooms, 5 canonical events, heartbeat), and `stock-worker` (Redis queue + DLQ idempotent processing).
+  - Consolidated `billing-reports-service` into [`docs/api-contract.md`](./docs/api-contract.md) (resolving all review notes and marking the draft superseded), hardened Auth/RLS/QR specs (`POSTGRES_ADMIN_USER` vs non-superuser `POSTGRES_APP_USER`, logout Redis `jti` revocation, rotatable QR tokens via `tables.qr_version`), aligned [`.env.example`](./.env.example) and [`frontend/ROUTES.md`](./frontend/ROUTES.md), and froze the Day 01 contract across all 4 members.
+
 ## Repository Structure
 
 ```text
