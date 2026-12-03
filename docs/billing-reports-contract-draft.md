@@ -3,7 +3,7 @@
 > **Owner:** `@aydin-eng` · **Frontend Consumer:** `@Metehan29` (`/cashier`, `/manager`)  
 > **Internal Port:** `8004` · **External Prefixes:** `/api/v1/bills`, `/api/v1/reports`  
 > **Requirements:** `FR-2`, `FR-9`, `US-4`, `US-5`, `NFR-8`, `NFR-11`, Scenario 2 (Main + Alt Flows A & B)  
-> **Status:** Draft prepared on Day 01 for review and merge into `docs/api-contract.md` by `@ismetcansezgin` and `@Metehan29`.
+> **Status:** **Frozen & consolidated into [`docs/api-contract.md`](./api-contract.md) (Section 6).** Kept as Day 01 draft history — do not edit endpoints here; treat [`docs/api-contract.md`](./api-contract.md) as the single source of truth.
 
 ---
 
