@@ -234,3 +234,19 @@
 ### Error Responses
 - `400 Bad Request`: Invalid date format or `from > to`.
 - `403 Forbidden`: Non-manager caller.
+
+---
+
+## 6. Frontend Consumer Expectations & Review (`@Metehan29` — Day 01)
+
+Reviewed from the perspective of `/cashier` (Day 19), `/manager` (Day 20), and `/waiter` (Day 15–16) UI requirements:
+
+1. **Overall Approval:** Decimal string formatting (`"495.00"`), ISO 8601 UTC timestamps, role gating (`403` Alt Flow B), and `table_status_changed` (`"empty"`) WebSocket side effects align cleanly with the planned React/TypeScript store.
+2. **`blocking_orders` Element Schema (`GET /api/v1/bills/table/{table_id}`):**
+   - Please confirm each element in `blocking_orders` uses `{ "order_id": "uuid", "status": "pending" | "preparing", "created_at": "..." }` so `/cashier` can display which specific orders block bill closing before the cashier submits `POST /api/v1/bills/close` (Scenario 2 Alt Flow A).
+3. **Printable Check Modal Data (`POST /api/v1/bills/close` & History):**
+   - `/cashier` needs a printable itemized check immediately after closing a bill and from the closed bill history list. Either include `items` + `table_name` in the `201 Created` response of `POST /api/v1/bills/close` (or expose `GET /api/v1/bills/{bill_id}`), and confirm whether restaurant display name comes from `GET /api/v1/auth/me` so the receipt header does not require an extra endpoint.
+4. **Revenue Chart Date Boundaries (`GET /api/v1/reports/revenue`):**
+   - Please confirm `from` and `to` (`YYYY-MM-DD`) are **inclusive** calendar dates and whether `daily_series` is sorted ascending by `date` (either zero-filled for empty days or sparse — `/manager` chart adapter will match whichever convention is frozen in `docs/api-contract.md`).
+5. **Real-Time Cashier Refresh:**
+   - `/cashier` will subscribe to `tenant:{tenant_id}:tables` (and `tenant:{tenant_id}:kds` for `order_ready`) so `can_close` and active open bill totals refresh automatically when kitchen orders become `ready`.
