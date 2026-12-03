@@ -1,0 +1,25 @@
+# Code Owners aligned with docs/IMPLEMENTATION_PLAN.md Section 4
+
+# Infrastructure, CI/CD, K8s & Billing/Reports
+/docker-compose.yml                @aydin-eng
+/.env.example                      @aydin-eng
+/infra/                            @aydin-eng
+/k8s/                              @aydin-eng
+/.github/                          @aydin-eng
+/services/billing-reports-service/ @aydin-eng
+
+# Order, Realtime Gateway, Stock Worker & Load/Chaos Tests
+/services/order-service/           @ismetcansezgin
+/services/realtime-gateway/        @ismetcansezgin
+/services/stock-worker/            @ismetcansezgin
+/tests/load/                       @ismetcansezgin
+
+# Shared Library, Auth, Menu/Stock & Security/RLS Integration Tests
+/services/shared/                  @Nizco07
+/services/auth-service/            @Nizco07
+/services/menu-stock-service/      @Nizco07
+/tests/integration/                @Nizco07
+
+# Frontend & Playwright E2E
+/frontend/                         @Metehan29
+/tests/e2e/                        @Metehan29
