@@ -1,0 +1,190 @@
+name: cloud-restaurant-management
+
+# =============================================================================
+# Local Development & Integration Stack (Day 02–03 Baseline)
+#
+# Core infra (Day 02):
+#   docker compose up -d postgres redis nginx
+#
+# Day 03 Nginx routing verification with placeholder upstreams:
+#   docker compose --profile placeholders up -d --build
+# =============================================================================
+
+x-placeholder-service: &placeholder-service
+  build:
+    context: .
+    dockerfile: Dockerfile.base
+  command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8000"]
+  environment:
+    APP_ENV: ${APP_ENV:-development}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    PYTHONPATH: /app:/app/services
+  volumes:
+    - ./infra/docker/placeholder_service.py:/app/infra/docker/placeholder_service.py:ro
+  profiles:
+    - placeholders
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------------------
+  # Core Infrastructure (Day 02)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: restaurant-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-restaurant_saas}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-change_me_admin_local_only}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-restaurant_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-change_me_local_dev_only}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres} -d ${POSTGRES_DB:-restaurant_saas}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - restaurant_net
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: restaurant-redis
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - restaurant_net
+    restart: unless-stopped
+
+  nginx:
+    build:
+      context: ./infra/nginx
+      dockerfile: Dockerfile
+    container_name: restaurant-nginx
+    ports:
+      - "${NGINX_HTTP_PORT:-80}:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - nginx_certs:/etc/nginx/certs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthz > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - restaurant_net
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Day 03 Upstream Placeholders (opt-in via: --profile placeholders)
+  # Replaced by real microservice containers on Day 04.
+  # ---------------------------------------------------------------------------
+  auth-placeholder:
+    <<: *placeholder-service
+    container_name: restaurant-auth-placeholder
+    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONPATH: /app:/app/services
+      SERVICE_NAME: auth-service
+      SERVICE_PORT: "8001"
+      HEALTH_PREFIX: /api/v1/auth
+    networks:
+      restaurant_net:
+        aliases:
+          - auth-service
+
+  menu-stock-placeholder:
+    <<: *placeholder-service
+    container_name: restaurant-menu-stock-placeholder
+    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONPATH: /app:/app/services
+      SERVICE_NAME: menu-stock-service
+      SERVICE_PORT: "8002"
+      HEALTH_PREFIX: /api/v1/menu
+    networks:
+      restaurant_net:
+        aliases:
+          - menu-stock-service
+
+  order-placeholder:
+    <<: *placeholder-service
+    container_name: restaurant-order-placeholder
+    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONPATH: /app:/app/services
+      SERVICE_NAME: order-service
+      SERVICE_PORT: "8003"
+      HEALTH_PREFIX: /api/v1/orders
+    networks:
+      restaurant_net:
+        aliases:
+          - order-service
+
+  billing-reports-placeholder:
+    <<: *placeholder-service
+    container_name: restaurant-billing-reports-placeholder
+    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8004"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONPATH: /app:/app/services
+      SERVICE_NAME: billing-reports-service
+      SERVICE_PORT: "8004"
+      HEALTH_PREFIX: /api/v1/bills
+    networks:
+      restaurant_net:
+        aliases:
+          - billing-reports-service
+
+  realtime-gateway-placeholder:
+    <<: *placeholder-service
+    container_name: restaurant-realtime-gateway-placeholder
+    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8005"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONPATH: /app:/app/services
+      SERVICE_NAME: realtime-gateway
+      SERVICE_PORT: "8005"
+      HEALTH_PREFIX: /ws
+    networks:
+      restaurant_net:
+        aliases:
+          - realtime-gateway
+
+volumes:
+  postgres_data:
+  redis_data:
+  nginx_certs:
+
+networks:
+  restaurant_net:
+    driver: bridge

@@ -34,3 +34,9 @@ yarn-debug.log*
 *.sqlite3
 postgres-data/
 redis-data/
+
+# Local TLS certificates & private keys (auto-generated at runtime)
+infra/nginx/certs/*.crt
+infra/nginx/certs/*.key
+infra/nginx/certs/*.pem
+
