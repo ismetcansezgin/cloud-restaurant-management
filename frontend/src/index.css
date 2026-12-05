@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-surface-base: 248 250 252;
+  --color-surface-elevated: 255 255 255;
+  --color-surface-muted: 241 245 249;
+  --color-ink-primary: 15 23 42;
+  --color-ink-secondary: 71 85 105;
+  --color-line-subtle: 203 213 225;
+  --color-brand-primary: 15 118 110;
+  --color-brand-contrast: 255 255 255;
+
+  /* Color-coded Table Status Badges (FR-5) — Light High-Contrast */
+  --color-table-empty-bg: 220 252 231;
+  --color-table-empty-fg: 20 83 45;
+  --color-table-empty-border: 134 239 172;
+
+  --color-table-occupied-bg: 219 234 254;
+  --color-table-occupied-fg: 30 58 138;
+  --color-table-occupied-border: 147 197 253;
+
+  --color-table-awaiting-bg: 254 243 199;
+  --color-table-awaiting-fg: 120 53 15;
+  --color-table-awaiting-border: 252 211 77;
+}
+
+.dark {
+  --color-surface-base: 9 14 23;
+  --color-surface-elevated: 17 24 39;
+  --color-surface-muted: 30 41 59;
+  --color-ink-primary: 248 250 252;
+  --color-ink-secondary: 148 163 184;
+  --color-line-subtle: 51 65 85;
+  --color-brand-primary: 20 184 166;
+  --color-brand-contrast: 9 14 23;
+
+  /* Color-coded Table Status Badges (FR-5) — Dark High-Contrast */
+  --color-table-empty-bg: 6 78 59;
+  --color-table-empty-fg: 167 243 208;
+  --color-table-empty-border: 16 185 129;
+
+  --color-table-occupied-bg: 30 58 138;
+  --color-table-occupied-fg: 191 219 254;
+  --color-table-occupied-border: 59 130 246;
+
+  --color-table-awaiting-bg: 120 53 15;
+  --color-table-awaiting-fg: 253 230 138;
+  --color-table-awaiting-border: 245 158 11;
+}
