@@ -35,6 +35,10 @@ export function registerUnauthorizedHandler(handler: (() => void) | null): void 
   unauthorizedHandler = handler;
 }
 
+function isPublicQrEndpoint(url: string): boolean {
+  return url.includes("/qr/");
+}
+
 function extractApiError(error: AxiosError<ApiErrorPayload>): ApiClientError {
   const status = error.response?.status ?? 0;
   const payload = error.response?.data;
@@ -47,7 +51,10 @@ function extractApiError(error: AxiosError<ApiErrorPayload>): ApiClientError {
 
 async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = storage.getRefreshToken();
-  if (!refreshToken) return null;
+  if (!refreshToken) {
+    storage.clearSession();
+    return null;
+  }
 
   if (!inflightRefresh) {
     inflightRefresh = axios
@@ -81,9 +88,12 @@ export const apiClient: AxiosInstance = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = storage.getAccessToken();
-  if (token && !config.headers.Authorization) {
-    config.headers.Authorization = `Bearer ${token}`;
+  const requestUrl = config.url ?? "";
+  if (!isPublicQrEndpoint(requestUrl)) {
+    const token = storage.getAccessToken();
+    if (token && !config.headers.Authorization) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
   }
   return config;
 });
@@ -98,16 +108,20 @@ apiClient.interceptors.response.use(
     const originalRequest = rawError.config as RetryableRequestConfig | undefined;
     const status = rawError.response?.status;
     const requestUrl = originalRequest?.url ?? "";
-    const isAuthEndpoint =
-      requestUrl.includes("/auth/login") || requestUrl.includes("/auth/refresh");
+    const skipAuthRecovery =
+      requestUrl.includes("/auth/login") ||
+      requestUrl.includes("/auth/refresh") ||
+      requestUrl.includes("/auth/logout") ||
+      isPublicQrEndpoint(requestUrl);
 
-    if (status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
+    if (status === 401 && originalRequest && !originalRequest._retry && !skipAuthRecovery) {
       originalRequest._retry = true;
       const nextToken = await refreshAccessToken();
       if (nextToken) {
         originalRequest.headers.Authorization = `Bearer ${nextToken}`;
         return apiClient(originalRequest);
       }
+      storage.clearSession();
       unauthorizedHandler?.();
     }
 

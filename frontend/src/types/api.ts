@@ -42,10 +42,17 @@ export interface RefreshResponse {
   expires_in: number;
 }
 
+export interface BlockingOrder {
+  order_id: string;
+  status: "pending" | "preparing";
+  created_at: string;
+}
+
 export interface ApiErrorPayload {
   detail?: string;
   menu_item_id?: string;
   blocking_order_ids?: string[];
+  blocking_orders?: BlockingOrder[];
   [key: string]: unknown;
 }
 

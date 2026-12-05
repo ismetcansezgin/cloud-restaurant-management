@@ -7,6 +7,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
+import { QrShell } from "@/components/QrShell";
 import { registerUnauthorizedHandler } from "@/lib/apiClient";
 import { storage } from "@/lib/storage";
 import {
@@ -39,12 +40,14 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route element={<QrShell />}>
+        <Route path="/qr/:token" element={<QrOrderView />} />
+      </Route>
       <Route element={<AppShell />}>
         <Route path="/" element={<RootRedirect />} />
         <Route path="/login" element={<LoginView />} />
         <Route path="/waiter" element={<WaiterView />} />
         <Route path="/kds" element={<KdsView />} />
-        <Route path="/qr/:token" element={<QrOrderView />} />
         <Route path="/cashier" element={<CashierView />} />
         <Route path="/manager" element={<ManagerView />} />
         <Route path="*" element={<Navigate to="/" replace />} />
