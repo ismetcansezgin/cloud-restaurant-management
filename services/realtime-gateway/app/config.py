@@ -1,0 +1,25 @@
+"""Configuration settings for realtime-gateway."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class RealtimeGatewaySettings(BaseSettings):
+    """Environment-backed configuration for realtime-gateway (Port 8005)."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "development"
+    log_level: str = "INFO"
+    cors_origins: str = "https://localhost,http://localhost:5173"
+
+    redis_url: str = "redis://redis:6379/0"
+    jwt_secret_key: str = "change_me_generate_32_byte_hex_secret"
+    jwt_algorithm: str = "HS256"
+
+    realtime_gateway_port: int = 8005
+    ws_idle_timeout_seconds: int = 60
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """Return non-empty CORS origins parsed from comma-separated string."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
