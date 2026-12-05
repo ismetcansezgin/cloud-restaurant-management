@@ -1,0 +1,42 @@
+# =============================================================================
+# Shared Python 3.12 Base Image for Backend Microservices (Day 03)
+#
+# Build locally:
+#   docker build -f Dockerfile.base -t restaurant-saas-base:dev .
+#
+# Used by: auth-service, menu-stock-service, order-service,
+#          billing-reports-service, realtime-gateway, stock-worker
+# =============================================================================
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app/services \
+    APP_ENV=development \
+    SERVICE_MODE=http \
+    SERVICE_HOST=0.0.0.0 \
+    SERVICE_PORT=8000 \
+    UVICORN_WORKERS=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && addgroup --system --gid 10001 appgroup \
+    && adduser --system --uid 10001 --ingroup appgroup --no-create-home appuser
+
+WORKDIR /app
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY infra/docker/run-service.sh /usr/local/bin/run-service.sh
+RUN chmod +x /usr/local/bin/run-service.sh \
+    && mkdir -p /app/services \
+    && chown -R appuser:appgroup /app
+
+USER appuser
+
+ENTRYPOINT ["/usr/local/bin/run-service.sh"]
