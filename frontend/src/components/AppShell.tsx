@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { getAuthenticatedUser, logoutStaff } from "@/lib/auth";
 import { storage, type ThemeMode } from "@/lib/storage";
 
 const NAV_LINKS = [
@@ -16,6 +17,12 @@ const NAV_LINKS = [
  */
 export function AppShell() {
   const [theme, setTheme] = useState<ThemeMode>(() => storage.getTheme());
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const navigate = useNavigate();
+
+  // Subscribe to route transitions so header session reflects login/logout changes.
+  useLocation();
+  const currentUser = getAuthenticatedUser();
 
   useEffect(() => {
     const root = document.documentElement;
@@ -29,6 +36,16 @@ export function AppShell() {
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  };
+
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    try {
+      await logoutStaff();
+      navigate("/login", { replace: true });
+    } finally {
+      setIsSigningOut(false);
+    }
   };
 
   return (
@@ -70,14 +87,35 @@ export function AppShell() {
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="rounded-md border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-primary hover:opacity-90"
-            aria-label="Toggle color theme"
-          >
-            {theme === "dark" ? "Light Mode" : "Dark Mode"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {currentUser && (
+              <>
+                <span className="rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1 text-xs text-ink-secondary">
+                  <strong className="text-ink-primary">
+                    {currentUser.full_name}
+                  </strong>{" "}
+                  · {currentUser.role} · {currentUser.tenant_name}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={isSigningOut}
+                  className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                >
+                  {isSigningOut ? "Signing out..." : "Sign Out"}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="rounded-md border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-primary hover:opacity-90"
+              aria-label="Toggle color theme"
+            >
+              {theme === "dark" ? "Light Mode" : "Dark Mode"}
+            </button>
+          </div>
         </div>
       </header>
 

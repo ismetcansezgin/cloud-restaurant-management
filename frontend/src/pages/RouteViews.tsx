@@ -1,5 +1,6 @@
 import { useParams } from "react-router-dom";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
+import { getAuthenticatedUser } from "@/lib/auth";
 import { ENV } from "@/lib/env";
 
 interface PortalShellCardProps {
@@ -8,6 +9,7 @@ interface PortalShellCardProps {
   roles: string;
   requirements: string;
   description: string;
+  showSession?: boolean;
   children?: React.ReactNode;
 }
 
@@ -17,8 +19,11 @@ function PortalShellCard({
   roles,
   requirements,
   description,
+  showSession = true,
   children,
 }: PortalShellCardProps) {
+  const currentUser = showSession ? getAuthenticatedUser() : null;
+
   return (
     <section className="rounded-xl border border-line-subtle bg-surface-elevated p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line-subtle pb-4">
@@ -39,25 +44,16 @@ function PortalShellCard({
         </div>
       </div>
 
+      {currentUser && (
+        <div className="mt-4 rounded-lg border border-line-subtle bg-surface-muted px-4 py-2.5 text-xs text-ink-secondary">
+          Signed in as{" "}
+          <strong className="text-ink-primary">{currentUser.full_name}</strong>{" "}
+          ({currentUser.role}) — {currentUser.tenant_name}
+        </div>
+      )}
+
       <div className="mt-5">{children}</div>
     </section>
-  );
-}
-
-export function LoginView() {
-  return (
-    <PortalShellCard
-      title="Staff Sign-In"
-      route="/login"
-      roles="Public (Waiter, Chef, Cashier, Manager)"
-      requirements="FR-8, NFR-4"
-      description="Day 04 will wire tenant slug + email/password authentication to POST /api/v1/auth/login."
-    >
-      <div className="rounded-lg border border-dashed border-line-subtle bg-surface-muted p-4 text-sm text-ink-secondary">
-        API Base URL configured as{" "}
-        <code className="font-mono text-ink-primary">{ENV.apiBaseUrl}</code>
-      </div>
-    </PortalShellCard>
   );
 }
 
@@ -106,6 +102,7 @@ export function QrOrderView() {
       roles="Anonymous Customer (Signed Table QR)"
       requirements="US-3, FR-4, NFR-12"
       description="Zero-login mobile-first ordering menu scoped to signed table token."
+      showSession={false}
     >
       <div className="rounded-lg border border-dashed border-line-subtle bg-surface-muted p-4 text-sm text-ink-secondary">
         Active table token param:{" "}

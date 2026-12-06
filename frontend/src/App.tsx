@@ -9,23 +9,22 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { QrShell } from "@/components/QrShell";
 import { registerUnauthorizedHandler } from "@/lib/apiClient";
-import { storage } from "@/lib/storage";
+import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
+import { LoginPage } from "@/pages/LoginPage";
 import {
   CashierView,
   KdsView,
-  LoginView,
   ManagerView,
   QrOrderView,
   WaiterView,
 } from "@/pages/RouteViews";
-import { ROLE_HOME_ROUTE } from "@/types/api";
 
 function RootRedirect() {
-  const user = storage.getUser();
+  const user = getAuthenticatedUser();
   if (!user) {
     return <Navigate to="/login" replace />;
   }
-  return <Navigate to={ROLE_HOME_ROUTE[user.role]} replace />;
+  return <Navigate to={getRoleHomeRoute(user.role)} replace />;
 }
 
 function AppRoutes() {
@@ -45,7 +44,7 @@ function AppRoutes() {
       </Route>
       <Route element={<AppShell />}>
         <Route path="/" element={<RootRedirect />} />
-        <Route path="/login" element={<LoginView />} />
+        <Route path="/login" element={<LoginPage />} />
         <Route path="/waiter" element={<WaiterView />} />
         <Route path="/kds" element={<KdsView />} />
         <Route path="/cashier" element={<CashierView />} />
