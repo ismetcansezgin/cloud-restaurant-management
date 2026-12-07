@@ -1,28 +1,53 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { getAuthenticatedUser, logoutStaff } from "@/lib/auth";
+import {
+  getAllowedStaffRoutes,
+  type StaffRoutePath,
+} from "@/lib/routeAccess";
 import { storage, type ThemeMode } from "@/lib/storage";
 
-const NAV_LINKS = [
-  { to: "/login", label: "Login" },
-  { to: "/waiter", label: "Waiter" },
-  { to: "/kds", label: "KDS" },
-  { to: "/qr/demo-token", label: "QR Menu" },
-  { to: "/cashier", label: "Cashier" },
-  { to: "/manager", label: "Manager" },
-] as const;
+interface AppShellLocationState {
+  accessDeniedNotice?: string;
+}
+
+const ROUTE_LABELS: Record<StaffRoutePath, string> = {
+  "/waiter": "Waiter",
+  "/kds": "KDS",
+  "/cashier": "Cashier",
+  "/manager": "Manager",
+};
+
+const QR_DEMO_LINK = { to: "/qr/demo-token", label: "QR Menu" } as const;
 
 /**
- * Shared responsive layout shell with light/dark contrast toggle and route navigation.
+ * Shared responsive layout shell with light/dark contrast toggle and role-aware navigation.
  */
 export function AppShell() {
   const [theme, setTheme] = useState<ThemeMode>(() => storage.getTheme());
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
+    null,
+  );
+  const location = useLocation();
   const navigate = useNavigate();
 
-  // Subscribe to route transitions so header session reflects login/logout changes.
-  useLocation();
   const currentUser = getAuthenticatedUser();
+  const accessDeniedNotice =
+    (location.state as AppShellLocationState | null)?.accessDeniedNotice ??
+    null;
+  const showAccessNotice =
+    Boolean(accessDeniedNotice) && dismissedNoticeKey !== location.key;
+
+  const navLinks = currentUser
+    ? [
+        ...getAllowedStaffRoutes(currentUser.role).map((route) => ({
+          to: route,
+          label: ROUTE_LABELS[route],
+        })),
+        QR_DEMO_LINK,
+      ]
+    : [{ to: "/login", label: "Login" }, QR_DEMO_LINK];
 
   useEffect(() => {
     const root = document.documentElement;
@@ -70,7 +95,7 @@ export function AppShell() {
             aria-label="Primary routes"
             className="flex flex-wrap items-center gap-1.5"
           >
-            {NAV_LINKS.map((link) => (
+            {navLinks.map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}
@@ -120,6 +145,22 @@ export function AppShell() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {showAccessNotice && accessDeniedNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200"
+          >
+            <span>{accessDeniedNotice}</span>
+            <button
+              type="button"
+              onClick={() => setDismissedNoticeKey(location.key)}
+              className="rounded px-2 py-0.5 text-xs font-semibold hover:bg-amber-200/50 dark:hover:bg-amber-800/50"
+              aria-label="Dismiss notice"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>
