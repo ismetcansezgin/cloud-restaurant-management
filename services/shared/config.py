@@ -1,0 +1,56 @@
+"""Shared environment configuration for backend microservices."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class BaseServiceSettings(BaseSettings):
+    """Base configuration shared across backend FastAPI microservices and Alembic."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "development"
+    log_level: str = "INFO"
+    cors_origins: str = "https://localhost,http://localhost:5173"
+
+    database_url: str = (
+        "postgresql+asyncpg://restaurant_app:change_me_local_dev_only"
+        "@postgres:5432/restaurant_saas"
+    )
+    database_admin_url: str = (
+        "postgresql+asyncpg://postgres:change_me_admin_local_only"
+        "@postgres:5432/restaurant_saas"
+    )
+
+    redis_url: str = "redis://redis:6379/0"
+
+    jwt_secret_key: str = "change_me_generate_32_byte_hex_secret"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=60, ge=1)
+    jwt_refresh_token_expire_days: int = Field(default=7, ge=1)
+
+    qr_token_secret_key: str = "change_me_generate_32_byte_qr_secret"
+    qr_token_expire_days: int = Field(default=365, ge=1)
+
+    default_tax_rate: Decimal = Decimal("0.10")
+    default_currency: str = "TRY"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """Parse comma-separated CORS origins into a clean list."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> BaseServiceSettings:
+    """Return cached service settings loaded from environment / .env."""
+    return BaseServiceSettings()

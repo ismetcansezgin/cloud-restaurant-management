@@ -3,6 +3,10 @@ node_modules/
 vendor/
 __pycache__/
 *.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
 
 # Environment files
 .env
@@ -34,3 +38,9 @@ yarn-debug.log*
 *.sqlite3
 postgres-data/
 redis-data/
+
+# Local TLS certificates & private keys (auto-generated at runtime)
+infra/nginx/certs/*.crt
+infra/nginx/certs/*.key
+infra/nginx/certs/*.pem
+
