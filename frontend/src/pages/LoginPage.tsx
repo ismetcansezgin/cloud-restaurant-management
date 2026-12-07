@@ -1,18 +1,24 @@
-import { useRef, useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   TENANT_PRESETS,
+  checkAuthGatewayHealth,
   formatLoginError,
   getAuthenticatedUser,
-  getRoleHomeRoute,
   loginStaff,
   normalizeTenantSlug,
   validateLoginForm,
+  type AuthGatewayHealth,
   type LoginFieldErrors,
 } from "@/lib/auth";
 import { ENV } from "@/lib/env";
+import { resolvePostLoginRedirect } from "@/lib/routeAccess";
 
 type TenantSelection = (typeof TENANT_PRESETS)[number]["slug"] | "custom";
+
+interface LoginLocationState {
+  from?: string;
+}
 
 const ROLE_ROUTE_BADGES = [
   { role: "Waiter", route: "/waiter" },
@@ -22,11 +28,14 @@ const ROLE_ROUTE_BADGES = [
 ] as const;
 
 /**
- * Staff authentication screen (`FR-8`, `NFR-4`) with tenant selector,
- * inline validation/server error feedback, and role-based redirect.
+ * Staff authentication screen (`FR-8`, `NFR-4`, `NFR-5`) with tenant selector,
+ * live Nginx TLS auth gateway status check, inline feedback, and role redirect.
  */
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedFrom =
+    (location.state as LoginLocationState | null)?.from ?? null;
   const existingUser = getAuthenticatedUser();
 
   const [selectedPreset, setSelectedPreset] = useState<TenantSelection>(
@@ -39,13 +48,39 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [gatewayHealth, setGatewayHealth] = useState<AuthGatewayHealth | null>(
+    null,
+  );
+  const [isCheckingGateway, setIsCheckingGateway] = useState(true);
 
   const customSlugRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
+  const probeGateway = useCallback(async (isCancelled?: () => boolean) => {
+    setIsCheckingGateway(true);
+    const result = await checkAuthGatewayHealth();
+    if (!isCancelled?.()) {
+      setGatewayHealth(result);
+      setIsCheckingGateway(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void probeGateway(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [probeGateway]);
+
   if (existingUser) {
-    return <Navigate to={getRoleHomeRoute(existingUser.role)} replace />;
+    return (
+      <Navigate
+        to={resolvePostLoginRedirect(existingUser.role, requestedFrom)}
+        replace
+      />
+    );
   }
 
   const activeTenantSlug =
@@ -92,7 +127,10 @@ export function LoginPage() {
         email,
         password,
       });
-      navigate(getRoleHomeRoute(response.user.role), { replace: true });
+      navigate(
+        resolvePostLoginRedirect(response.user.role, requestedFrom),
+        { replace: true },
+      );
     } catch (error: unknown) {
       setSubmitError(formatLoginError(error));
     } finally {
@@ -104,10 +142,47 @@ export function LoginPage() {
     <section className="mx-auto max-w-md py-4 sm:py-8">
       <div className="rounded-xl border border-line-subtle bg-surface-elevated p-6 shadow-sm sm:p-8">
         <div className="border-b border-line-subtle pb-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
-            /login · FR-8 · NFR-4
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
+              /login · FR-8 · NFR-4 · NFR-5
+            </p>
+            <div className="flex items-center gap-1.5">
+              {isCheckingGateway ? (
+                <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary">
+                  Checking TLS...
+                </span>
+              ) : gatewayHealth?.ok ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                  />
+                  Auth Gateway: Online
+                </span>
+              ) : (
+                <>
+                  <span
+                    title={gatewayHealth?.detail}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                    />
+                    Offline / Untrusted TLS
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void probeGateway()}
+                    className="rounded border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-primary hover:opacity-90"
+                  >
+                    Retry
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
             Staff Sign-In
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">

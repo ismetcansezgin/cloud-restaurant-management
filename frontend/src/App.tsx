@@ -7,9 +7,11 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QrShell } from "@/components/QrShell";
 import { registerUnauthorizedHandler } from "@/lib/apiClient";
 import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
+import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
 import { LoginPage } from "@/pages/LoginPage";
 import {
   CashierView,
@@ -45,10 +47,38 @@ function AppRoutes() {
       <Route element={<AppShell />}>
         <Route path="/" element={<RootRedirect />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/waiter" element={<WaiterView />} />
-        <Route path="/kds" element={<KdsView />} />
-        <Route path="/cashier" element={<CashierView />} />
-        <Route path="/manager" element={<ManagerView />} />
+        <Route
+          path="/waiter"
+          element={
+            <ProtectedRoute allowedRoles={STAFF_ROUTE_ROLES["/waiter"]}>
+              <WaiterView />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/kds"
+          element={
+            <ProtectedRoute allowedRoles={STAFF_ROUTE_ROLES["/kds"]}>
+              <KdsView />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/cashier"
+          element={
+            <ProtectedRoute allowedRoles={STAFF_ROUTE_ROLES["/cashier"]}>
+              <CashierView />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/manager"
+          element={
+            <ProtectedRoute allowedRoles={STAFF_ROUTE_ROLES["/manager"]}>
+              <ManagerView />
+            </ProtectedRoute>
+          }
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

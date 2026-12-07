@@ -1,11 +1,11 @@
 import { ApiClientError, apiClient } from "@/lib/apiClient";
+import { ROLE_HOME_ROUTES } from "@/lib/routeAccess";
 import { storage } from "@/lib/storage";
-import {
-  ROLE_HOME_ROUTE,
-  type AuthUser,
-  type LoginRequest,
-  type LoginResponse,
-  type UserRole,
+import type {
+  AuthUser,
+  LoginRequest,
+  LoginResponse,
+  UserRole,
 } from "@/types/api";
 
 export interface TenantOption {
@@ -22,6 +22,12 @@ export interface LoginFieldErrors {
   tenant_slug?: string;
   email?: string;
   password?: string;
+}
+
+export interface AuthGatewayHealth {
+  ok: boolean;
+  service?: string;
+  detail?: string;
 }
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -66,7 +72,7 @@ export function validateLoginForm(values: LoginRequest): LoginFieldErrors {
  * Return the default landing route for an authenticated staff role.
  */
 export function getRoleHomeRoute(role: UserRole): string {
-  return ROLE_HOME_ROUTE[role];
+  return ROLE_HOME_ROUTES[role];
 }
 
 /**
@@ -76,6 +82,36 @@ export function getAuthenticatedUser(): AuthUser | null {
   const token = storage.getAccessToken();
   if (!token) return null;
   return storage.getUser();
+}
+
+/**
+ * Probe `GET /api/v1/auth/healthz` through the Nginx TLS gateway without throwing.
+ */
+export async function checkAuthGatewayHealth(): Promise<AuthGatewayHealth> {
+  try {
+    const { data } = await apiClient.get<{ status?: string; service?: string }>(
+      "/auth/healthz",
+      { timeout: 5_000 },
+    );
+    if (data.status === "ok") {
+      return { ok: true, service: data.service ?? "auth-service" };
+    }
+    return { ok: false, detail: "Auth gateway returned unexpected status." };
+  } catch (error: unknown) {
+    if (error instanceof ApiClientError) {
+      return { ok: false, detail: error.detail };
+    }
+    return { ok: false, detail: "Auth gateway unreachable." };
+  }
+}
+
+/**
+ * Fetch the authenticated user profile from `GET /api/v1/auth/me` and refresh storage.
+ */
+export async function fetchCurrentUser(): Promise<AuthUser> {
+  const { data } = await apiClient.get<AuthUser>("/auth/me");
+  storage.setUser(data);
+  return data;
 }
 
 /**
@@ -113,12 +149,12 @@ export async function logoutStaff(): Promise<void> {
 }
 
 /**
- * Format login errors (401, 429, network, or unexpected errors) into user-facing text.
+ * Format login errors (401, 429, network/TLS, or unexpected errors) into user-facing text.
  */
 export function formatLoginError(error: unknown): string {
   if (error instanceof ApiClientError) {
     if (error.status === 0) {
-      return "Unable to reach authentication service. Check that the backend stack is running.";
+      return "Unable to reach authentication service over Nginx TLS (https://localhost). Verify the Docker Compose stack is running and trust the local self-signed certificate in your browser.";
     }
     if (error.detail) {
       return error.detail;
