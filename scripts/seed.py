@@ -244,6 +244,8 @@ async def seed_database(
                     is_active=True,
                 )
             )
+            # Flush parent tenant before adding children (no ORM relationship() sort).
+            await session.flush()
             tenants_created += 1
         else:
             tenants_existing += 1

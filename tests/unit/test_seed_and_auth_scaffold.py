@@ -40,7 +40,17 @@ class _InMemorySeedSession:
         self.pending.append(instance)
 
     async def flush(self) -> None:
-        for obj in self.pending:
+        # Flush children first to catch missing parent-first flushes (matches SQLAlchemy UoW).
+        children = [obj for obj in self.pending if not isinstance(obj, Tenant)]
+        parents = [obj for obj in self.pending if isinstance(obj, Tenant)]
+        for obj in children:
+            tenant_id = getattr(obj, "tenant_id", None)
+            assert tenant_id is not None and (Tenant, tenant_id) in self.store, (
+                f"FK violation: parent Tenant {tenant_id} must flush before "
+                f"{type(obj).__name__}"
+            )
+            self.store[(type(obj), obj.id)] = obj
+        for obj in parents:
             self.store[(type(obj), obj.id)] = obj
         self.pending.clear()
 
