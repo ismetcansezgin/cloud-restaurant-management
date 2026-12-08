@@ -1,5 +1,6 @@
 import { useParams } from "react-router-dom";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
+import { Badge, EmptyState, TableGridSkeleton } from "@/components/ui";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { ENV } from "@/lib/env";
 
@@ -34,13 +35,13 @@ function PortalShellCard({
           <h1 className="mt-1 text-2xl font-bold tracking-tight">{title}</h1>
           <p className="mt-1 text-sm text-ink-secondary">{description}</p>
         </div>
-        <div className="flex flex-col items-start gap-1 text-xs text-ink-secondary sm:items-end">
-          <span>
-            <strong className="text-ink-primary">Allowed Roles:</strong> {roles}
-          </span>
-          <span>
-            <strong className="text-ink-primary">Specs:</strong> {requirements}
-          </span>
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <Badge variant="neutral" size="sm">
+            Roles: {roles}
+          </Badge>
+          <Badge variant="brand" size="sm">
+            {requirements}
+          </Badge>
         </div>
       </div>
 
@@ -66,10 +67,13 @@ export function WaiterView() {
       requirements="US-1, FR-1, FR-5, NFR-7, NFR-8"
       description="Live color-coded table grid and idempotent order entry drawer."
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <TableStatusBadge status="empty" />
-        <TableStatusBadge status="occupied" />
-        <TableStatusBadge status="awaiting_order" />
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <TableStatusBadge status="empty" />
+          <TableStatusBadge status="occupied" />
+          <TableStatusBadge status="awaiting_order" />
+        </div>
+        <TableGridSkeleton count={4} />
       </div>
     </PortalShellCard>
   );
@@ -138,9 +142,10 @@ export function ManagerView() {
       requirements="US-5, FR-7, FR-9, NFR-11"
       description="Menu & stock management, rotatable table QR codes, revenue reports, and audit logs."
     >
-      <div className="rounded-lg border border-dashed border-line-subtle bg-surface-muted p-4 text-sm text-ink-secondary">
-        Ready for AuthContext + ProtectedRoute wiring on Day 07.
-      </div>
+      <EmptyState
+        title="Manager modules scheduled for Phase 3"
+        description="Ready for Menu/Stock CRUD, printable table QR codes, and Revenue & Audit Log views."
+      />
     </PortalShellCard>
   );
 }
