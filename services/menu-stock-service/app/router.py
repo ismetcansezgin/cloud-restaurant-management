@@ -1,0 +1,193 @@
+"""Menu CRUD routes with Redis caching and tenant RLS isolation (FR-7)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from shared.auth import CurrentUser, get_current_user, require_manager
+from shared.db import get_tenant_db_session
+from shared.models import MenuItem, Tenant
+from shared.redis_client import get_cached_menu, invalidate_menu_cache, set_cached_menu
+
+from .config import MenuStockServiceSettings
+from .schemas import (
+    MenuItemCreateRequest,
+    MenuItemOut,
+    MenuItemUpdateRequest,
+    MenuListResponse,
+    format_price,
+)
+
+router = APIRouter(prefix="/api/v1/menu", tags=["menu"])
+
+
+def _serialize_menu_item(item: MenuItem, currency: str) -> dict[str, Any]:
+    updated_at = item.updated_at or datetime.now(UTC)
+    return {
+        "id": str(item.id),
+        "name": item.name,
+        "category": item.category,
+        "description": item.description,
+        "price": format_price(item.price),
+        "currency": currency,
+        "stock_qty": item.stock_qty,
+        "is_available": item.is_available,
+        "is_sold_out": item.stock_qty <= 0 or not item.is_available,
+        "updated_at": updated_at.isoformat(),
+    }
+
+
+async def _get_tenant_currency(
+    session: AsyncSession,
+    tenant_id: UUID,
+    default_currency: str,
+) -> str:
+    currency = (
+        await session.execute(select(Tenant.currency).where(Tenant.id == tenant_id))
+    ).scalar_one_or_none()
+    return str(currency) if currency else default_currency
+
+
+@router.get("", response_model=MenuListResponse, status_code=status.HTTP_200_OK)
+async def list_menu_items(
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+    category: Annotated[str | None, Query()] = None,
+    available_only: Annotated[bool, Query()] = False,
+) -> MenuListResponse:
+    """List tenant menu items using Redis cache (`tenant:{id}:menu`) with optional filters."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
+    redis_client = getattr(request.app.state, "redis", None)
+
+    cached_items: list[dict[str, Any]] | None = None
+    if redis_client is not None:
+        cached_items = await get_cached_menu(redis_client, current_user.tenant_id)
+
+    if cached_items is None:
+        currency = await _get_tenant_currency(
+            session,
+            current_user.tenant_id,
+            settings.default_currency,
+        )
+        rows = (
+            await session.execute(
+                select(MenuItem)
+                .where(MenuItem.tenant_id == current_user.tenant_id)
+                .order_by(MenuItem.category.asc(), MenuItem.name.asc())
+            )
+        ).scalars().all()
+        cached_items = [_serialize_menu_item(item, currency) for item in rows]
+        if redis_client is not None:
+            await set_cached_menu(
+                redis_client,
+                current_user.tenant_id,
+                cached_items,
+                ttl_seconds=settings.menu_cache_ttl_seconds,
+            )
+
+    filtered = cached_items
+    if category is not None and category.strip():
+        target_category = category.strip().lower()
+        filtered = [
+            item
+            for item in filtered
+            if item["category"].strip().lower() == target_category
+        ]
+    if available_only:
+        filtered = [item for item in filtered if not item["is_sold_out"]]
+
+    return MenuListResponse(items=[MenuItemOut.model_validate(item) for item in filtered])
+
+
+@router.post("", response_model=MenuItemOut, status_code=status.HTTP_201_CREATED)
+async def create_menu_item(
+    body: MenuItemCreateRequest,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(require_manager)],
+    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+) -> MenuItemOut:
+    """Create a new menu item inside the manager's tenant and invalidate menu cache."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
+    currency = await _get_tenant_currency(
+        session,
+        current_user.tenant_id,
+        settings.default_currency,
+    )
+
+    now = datetime.now(UTC)
+    item = MenuItem(
+        tenant_id=current_user.tenant_id,
+        name=body.name,
+        category=body.category,
+        description=body.description,
+        price=body.price,
+        stock_qty=body.stock_qty,
+        is_available=body.is_available,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(item)
+    await session.flush()
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        await invalidate_menu_cache(redis_client, current_user.tenant_id)
+
+    return MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+
+
+@router.patch("/{item_id}", response_model=MenuItemOut, status_code=status.HTTP_200_OK)
+async def update_menu_item(
+    item_id: UUID,
+    body: MenuItemUpdateRequest,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(require_manager)],
+    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+) -> MenuItemOut:
+    """Update menu item details/price/availability and invalidate tenant menu cache."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
+    item = (
+        await session.execute(
+            select(MenuItem).where(
+                MenuItem.id == item_id,
+                MenuItem.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Menu item not found.",
+        )
+
+    updates = body.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        setattr(item, field, value)
+    item.updated_at = datetime.now(UTC)
+    await session.flush()
+
+    currency = await _get_tenant_currency(
+        session,
+        current_user.tenant_id,
+        settings.default_currency,
+    )
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        await invalidate_menu_cache(redis_client, current_user.tenant_id)
+
+    return MenuItemOut.model_validate(_serialize_menu_item(item, currency))
