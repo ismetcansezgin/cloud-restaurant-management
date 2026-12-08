@@ -9,6 +9,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QrShell } from "@/components/QrShell";
+import { ToastProvider } from "@/components/ui";
 import { registerUnauthorizedHandler } from "@/lib/apiClient";
 import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
 import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
@@ -88,7 +89,9 @@ function AppRoutes() {
 export function App() {
   return (
     <BrowserRouter>
-      <AppRoutes />
+      <ToastProvider>
+        <AppRoutes />
+      </ToastProvider>
     </BrowserRouter>
   );
 }
