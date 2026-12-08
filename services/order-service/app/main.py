@@ -9,30 +9,24 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from shared.audit import configure_json_logging
+from shared.db import check_database_health, create_db_engine, create_session_factory
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import OrderServiceSettings
+from .idempotency import IdempotencyKeyMiddleware
 
 SERVICE_NAME = "order-service"
-
-
-async def _check_postgres(engine: AsyncEngine) -> bool:
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-        return True
-    except Exception:
-        return False
 
 
 def create_app(
     settings: OrderServiceSettings | None = None,
     *,
     redis_client: Any = None,
+    db_engine: AsyncEngine | None = None,
+    db_session_factory: Any = None,
     db_checker: Callable[[], Awaitable[bool]] | None = None,
 ) -> FastAPI:
     """Build and configure the order-service FastAPI application."""
@@ -46,17 +40,23 @@ def create_app(
             redis_client if redis_client is not None else create_redis_client(cfg.redis_url)
         )
 
-        engine: AsyncEngine | None = None
-        if db_checker is None:
-            engine = create_async_engine(cfg.database_url, pool_pre_ping=True)
+        owns_engine = db_engine is None and db_checker is None
+        engine: AsyncEngine | None = db_engine
+        if owns_engine:
+            engine = create_db_engine(cfg.database_url)
         application.state.db_engine = engine
+        if db_session_factory is not None:
+            application.state.db_session_factory = db_session_factory
+        elif engine is not None:
+            application.state.db_session_factory = create_session_factory(engine)
+
         logger.info("service_started", extra={"fields": {"port": cfg.order_service_port}})
         try:
             yield
         finally:
             if owns_redis and application.state.redis is not None:
                 await close_redis(application.state.redis)
-            if engine is not None:
+            if owns_engine and engine is not None:
                 await engine.dispose()
             logger.info("service_stopped")
 
@@ -66,7 +66,16 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.settings = cfg
+    if redis_client is not None:
+        application.state.redis = redis_client
+    if db_engine is not None:
+        application.state.db_engine = db_engine
+    if db_session_factory is not None:
+        application.state.db_session_factory = db_session_factory
 
+    # Register IdempotencyKeyMiddleware before CORSMiddleware (LIFO execution order)
+    # so CORS headers also wrap 400 Idempotency-Key rejection responses.
+    application.add_middleware(IdempotencyKeyMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
@@ -83,8 +92,11 @@ def create_app(
     async def readyz() -> JSONResponse:
         if db_checker is not None:
             pg_ok = bool(await db_checker())
+        elif application.state.db_engine is not None:
+            pg_ok = await check_database_health(application.state.db_engine)
         else:
-            pg_ok = await _check_postgres(application.state.db_engine)
+            pg_ok = False
+
         redis_ok = await ping_redis(application.state.redis)
         checks = {"postgres": pg_ok, "redis": redis_ok}
         if pg_ok and redis_ok:
