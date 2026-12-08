@@ -1,0 +1,131 @@
+"""Pydantic v2 schemas for order-service, QR ordering, and KDS lifecycle (Day 06)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
+
+from shared.models import OrderSource, OrderStatus, TableStatus
+
+
+def format_money(value: Decimal | int | str) -> str:
+    """Serialize monetary values as 2-decimal strings per docs/api-contract.md §1."""
+    return f"{Decimal(value):.2f}"
+
+
+class OrderItemIn(BaseModel):
+    """Single menu line item requested in a Waiter or QR order."""
+
+    menu_item_id: UUID
+    quantity: int = Field(..., ge=1)
+    notes: str | None = Field(default=None, max_length=250)
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_notes(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class OrderCreate(BaseModel):
+    """Waiter/Manager order creation payload matching docs/api-contract.md §5.4."""
+
+    table_id: UUID
+    items: list[OrderItemIn] = Field(..., min_length=1, max_length=50)
+
+
+class QrOrderCreate(BaseModel):
+    """Customer QR self-ordering payload matching docs/api-contract.md §5.5."""
+
+    items: list[OrderItemIn] = Field(..., min_length=1, max_length=50)
+
+
+class OrderItemOut(BaseModel):
+    """Persisted order item snapshot serialized in OrderOut responses."""
+
+    menu_item_id: UUID
+    name: str
+    quantity: int
+    unit_price: str
+    line_total: str
+    notes: str | None = None
+
+
+class OrderOut(BaseModel):
+    """Order creation response schema matching docs/api-contract.md §5.4 & §5.5."""
+
+    order_id: UUID
+    tenant_id: UUID
+    table_id: UUID
+    table_number: int
+    table_name: str
+    source: OrderSource
+    status: OrderStatus
+    items: list[OrderItemOut]
+    subtotal: str
+    currency: str
+    message: str
+    created_at: datetime
+
+
+class KdsOrderItemOut(BaseModel):
+    """Compact item projection for KDS FIFO ticket cards (§5.6)."""
+
+    menu_item_id: UUID
+    name: str
+    quantity: int
+    notes: str | None = None
+
+
+class KdsOrderOut(BaseModel):
+    """Single KDS FIFO queue entry matching docs/api-contract.md §5.6."""
+
+    order_id: UUID
+    table_id: UUID
+    table_number: int
+    table_name: str
+    source: OrderSource
+    status: OrderStatus
+    items: list[KdsOrderItemOut]
+    created_at: datetime
+
+
+class KdsQueueResponse(BaseModel):
+    """Active KDS queue response envelope sorted chronologically FIFO."""
+
+    orders: list[KdsOrderOut]
+
+
+class OrderStatusTransitionOut(BaseModel):
+    """Response returned by preparing/ready/delivered/cancel order transitions."""
+
+    order_id: UUID
+    status: OrderStatus
+    table_status: TableStatus | None = None
+    updated_at: datetime
+
+
+class OrderCancelRequest(BaseModel):
+    """Waiter/Manager order cancellation reason payload (§5.6)."""
+
+    reason: str = Field(..., min_length=1, max_length=250)
+
+    @field_validator("reason")
+    @classmethod
+    def strip_non_empty_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Cancellation reason is required.")
+        return normalized
+
+
+class SoldOutErrorDetail(BaseModel):
+    """Deterministic 400 error body when an ordered item lacks sufficient stock (§5.3)."""
+
+    detail: str = "This item is currently sold out"
+    menu_item_id: UUID
