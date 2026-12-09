@@ -17,6 +17,7 @@ from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import MenuStockServiceSettings
 from .router import router as menu_router
+from .tables_router import router as tables_router
 
 SERVICE_NAME = "menu-stock-service"
 
@@ -82,6 +83,7 @@ def create_app(
     )
 
     application.include_router(menu_router)
+    application.include_router(tables_router)
 
     @application.get("/api/v1/menu/healthz")
     async def healthz() -> dict[str, str]:

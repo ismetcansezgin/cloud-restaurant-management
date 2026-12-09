@@ -1,4 +1,4 @@
-"""Pydantic v2 schemas for menu-stock-service Menu CRUD endpoints."""
+"""Pydantic v2 schemas for menu-stock-service Menu, Stock, Table Plan, and QR endpoints."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from shared.models import TableStatus
 
 
 def format_price(value: Decimal) -> str:
@@ -72,3 +74,100 @@ class MenuItemUpdateRequest(BaseModel):
         if not normalized:
             raise ValueError("Field cannot be blank.")
         return normalized
+
+
+class MenuItemStockUpdateRequest(BaseModel):
+    """Manager-only absolute stock adjustment payload (FR-6)."""
+
+    stock_qty: int = Field(..., ge=0)
+    reason: str | None = Field(default=None, max_length=250)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class MenuItemStockOut(BaseModel):
+    """Response schema for PATCH /api/v1/menu/{item_id}/stock matching docs/api-contract.md §4.2."""
+
+    id: UUID
+    name: str
+    stock_qty: int
+    is_available: bool
+    is_sold_out: bool
+    updated_at: datetime
+
+
+class TableOut(BaseModel):
+    """Table plan item schema matching docs/api-contract.md §4.3."""
+
+    id: UUID
+    table_number: int
+    name: str
+    capacity: int
+    status: TableStatus
+    qr_version: int
+    updated_at: datetime
+
+
+class TableListResponse(BaseModel):
+    """Table plan list response envelope."""
+
+    items: list[TableOut]
+
+
+class TableCreateRequest(BaseModel):
+    """Manager-only table creation payload."""
+
+    table_number: int = Field(..., gt=0)
+    name: str = Field(..., min_length=1, max_length=100)
+    capacity: int = Field(default=4, gt=0)
+
+    @field_validator("name")
+    @classmethod
+    def strip_non_empty_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Table name cannot be blank.")
+        return normalized
+
+
+class TableUpdateRequest(BaseModel):
+    """Partial table update payload (Manager: all fields; Waiter: status only)."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    capacity: int | None = Field(default=None, gt=0)
+    status: TableStatus | None = None
+
+    @field_validator("name")
+    @classmethod
+    def strip_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Table name cannot be blank.")
+        return normalized
+
+    @model_validator(mode="after")
+    def reject_explicit_null_fields(self) -> TableUpdateRequest:
+        for field_name in ("name", "capacity", "status"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"Field '{field_name}' cannot be null.")
+        return self
+
+
+class TableQrTokenResponse(BaseModel):
+    """Signed rotatable table QR token payload matching docs/api-contract.md §4.3."""
+
+    table_id: UUID
+    table_number: int
+    table_name: str
+    qr_version: int
+    qr_token: str
+    qr_path: str
+    expires_at: datetime
