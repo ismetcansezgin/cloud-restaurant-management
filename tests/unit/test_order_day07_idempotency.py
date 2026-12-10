@@ -38,6 +38,14 @@ class _FakeScalarSequence:
         return list(self._rows)
 
 
+class _FakeMappingSequence:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    def first(self) -> dict[str, Any] | None:
+        return self._rows[0] if self._rows else None
+
+
 class _FakeExecuteResult:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
@@ -48,9 +56,13 @@ class _FakeExecuteResult:
     def scalars(self) -> _FakeScalarSequence:
         return _FakeScalarSequence(self._rows)
 
+    def mappings(self) -> _FakeMappingSequence:
+        mapping_rows = [dict(row) for row in self._rows if isinstance(row, dict)]
+        return _FakeMappingSequence(mapping_rows)
+
 
 class _InMemoryOrderSession:
-    """AsyncSession double enforcing RLS and tracking orders + idempotency_keys."""
+    """AsyncSession double enforcing RLS and tracking orders, stock, audit logs, and keys."""
 
     def __init__(
         self,
@@ -65,9 +77,14 @@ class _InMemoryOrderSession:
         self.idempotency_keys: list[IdempotencyKey] = list(idempotency_keys or [])
         self.orders: list[Order] = []
         self.order_items: list[OrderItem] = []
+        self.audit_logs: list[dict[str, Any]] = []
         self.advisory_locks: list[str] = []
+        self.stock_update_order: list[UUID] = []
         self._pending_add: list[Any] = []
         self._pending_delete: list[Any] = []
+        self._pending_audit_logs: list[dict[str, Any]] = []
+        self._table_snapshot: dict[UUID, tuple[str, Any]] = {}
+        self._menu_snapshot: dict[UUID, tuple[int, Any]] = {}
         self.bound_tenant_id: str | None = None
 
     def add(self, instance: Any) -> None:
@@ -94,6 +111,10 @@ class _InMemoryOrderSession:
                 self.idempotency_keys.append(obj)
         self._pending_add.clear()
 
+        if self._pending_audit_logs:
+            self.audit_logs.extend(self._pending_audit_logs)
+            self._pending_audit_logs.clear()
+
     async def execute(self, statement: Any, params: dict[str, Any] | None = None) -> Any:
         sql = str(statement)
         if "set_config('app.tenant_id'" in sql and params is not None:
@@ -102,6 +123,13 @@ class _InMemoryOrderSession:
 
         if "pg_advisory_xact_lock" in sql and params is not None:
             self.advisory_locks.append(str(params["lock_key"]))
+            return _FakeExecuteResult([])
+
+        if "UPDATE menu_items" in sql and params is not None:
+            return _FakeExecuteResult(self._reserve_menu_item_stock(params))
+
+        if "INSERT INTO audit_logs" in sql and params is not None:
+            self._pending_audit_logs.append(dict(params))
             return _FakeExecuteResult([])
 
         column_descriptions = getattr(statement, "column_descriptions", None)
@@ -121,9 +149,40 @@ class _InMemoryOrderSession:
             return _FakeExecuteResult(self._match_tables(statement))
 
         if entity is MenuItem:
-            return _FakeExecuteResult(self._match_menu_items(statement))
+            matched = self._match_menu_items(statement)
+            if getattr(expr, "name", None) == "id":
+                return _FakeExecuteResult([item.id for item in matched])
+            return _FakeExecuteResult(matched)
 
         raise AssertionError(f"Unexpected statement in test double: {sql}")
+
+    def _reserve_menu_item_stock(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if self.bound_tenant_id is None:
+            return []
+        target_id = params["item_id"]
+        target_tenant = str(params["tenant_id"])
+        qty = int(params["qty"])
+        self.stock_update_order.append(UUID(str(target_id)))
+        if target_tenant != self.bound_tenant_id:
+            return []
+        for item in self._menu_items:
+            if (
+                item.id == target_id
+                and str(item.tenant_id) == self.bound_tenant_id
+                and item.is_available
+                and item.stock_qty >= qty
+            ):
+                item.stock_qty -= qty
+                item.updated_at = params["now"]
+                return [
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "price": item.price,
+                        "stock_qty": item.stock_qty,
+                    }
+                ]
+        return []
 
     def _extract_criteria(self, statement: Any) -> dict[str, Any]:
         values: dict[str, Any] = {}
@@ -181,12 +240,24 @@ class _InMemoryOrderSession:
         self.bound_tenant_id = None
         self._pending_add = []
         self._pending_delete = []
+        self._pending_audit_logs = []
+        self._table_snapshot = {tbl.id: (tbl.status, tbl.updated_at) for tbl in self._tables}
+        self._menu_snapshot = {
+            item.id: (item.stock_qty, item.updated_at) for item in self._menu_items
+        }
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         if exc_type is not None:
             self._pending_add.clear()
             self._pending_delete.clear()
+            self._pending_audit_logs.clear()
+            for tbl in self._tables:
+                if tbl.id in self._table_snapshot:
+                    tbl.status, tbl.updated_at = self._table_snapshot[tbl.id]
+            for item in self._menu_items:
+                if item.id in self._menu_snapshot:
+                    item.stock_qty, item.updated_at = self._menu_snapshot[item.id]
         else:
             await self.flush()
         self.bound_tenant_id = None
