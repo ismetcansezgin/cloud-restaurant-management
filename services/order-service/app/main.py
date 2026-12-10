@@ -17,6 +17,7 @@ from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import OrderServiceSettings
 from .idempotency import IdempotencyKeyMiddleware
+from .router import router as order_router
 
 SERVICE_NAME = "order-service"
 
@@ -83,6 +84,8 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    application.include_router(order_router)
 
     @application.get("/api/v1/orders/healthz")
     async def healthz() -> dict[str, str]:
