@@ -422,6 +422,27 @@ export interface WsPongMessage {
   timestamp: string;
 }
 
+export type RealtimeEventType = RealtimeEvent["event"];
+
+export interface RealtimeEventMap {
+  new_order: NewOrderEvent;
+  order_ready: OrderReadyEvent;
+  order_cancelled: OrderCancelledEvent;
+  table_status_changed: TableStatusChangedEvent;
+  stock_updated: StockUpdatedEvent;
+}
+
+export interface WsConnectedMessage {
+  type: "connected";
+  tenant_id: string;
+  channels: WsChannel[];
+}
+
+export type WsInboundMessage =
+  | RealtimeEvent
+  | WsConnectedMessage
+  | WsPongMessage;
+
 // ---------------------------------------------------------------------------
 // §6 Billing & Revenue Reports API (`billing-reports-service`)
 // ---------------------------------------------------------------------------
