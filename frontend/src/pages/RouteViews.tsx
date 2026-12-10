@@ -1,7 +1,7 @@
 import { useParams } from "react-router-dom";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
 import { Badge, EmptyState, TableGridSkeleton } from "@/components/ui";
-import { getAuthenticatedUser } from "@/lib/auth";
+import { useAuth } from "@/context/AuthContext";
 import { ENV } from "@/lib/env";
 
 interface PortalShellCardProps {
@@ -23,7 +23,8 @@ function PortalShellCard({
   showSession = true,
   children,
 }: PortalShellCardProps) {
-  const currentUser = showSession ? getAuthenticatedUser() : null;
+  const { user } = useAuth();
+  const currentUser = showSession ? user : null;
 
   return (
     <section className="rounded-xl border border-line-subtle bg-surface-elevated p-6 shadow-sm">

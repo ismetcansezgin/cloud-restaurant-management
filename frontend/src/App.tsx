@@ -1,17 +1,15 @@
-import { useEffect } from "react";
 import {
   BrowserRouter,
   Navigate,
   Route,
   Routes,
-  useNavigate,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QrShell } from "@/components/QrShell";
-import { ToastProvider } from "@/components/ui";
-import { registerUnauthorizedHandler } from "@/lib/apiClient";
-import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
+import { LoadingState, ToastProvider } from "@/components/ui";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { getRoleHomeRoute } from "@/lib/auth";
 import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
 import { LoginPage } from "@/pages/LoginPage";
 import {
@@ -23,7 +21,10 @@ import {
 } from "@/pages/RouteViews";
 
 function RootRedirect() {
-  const user = getAuthenticatedUser();
+  const { user, isInitializing } = useAuth();
+  if (isInitializing && !user) {
+    return <LoadingState label="Restoring session..." />;
+  }
   if (!user) {
     return <Navigate to="/login" replace />;
   }
@@ -31,15 +32,6 @@ function RootRedirect() {
 }
 
 function AppRoutes() {
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    registerUnauthorizedHandler(() => {
-      navigate("/login", { replace: true });
-    });
-    return () => registerUnauthorizedHandler(null);
-  }, [navigate]);
-
   return (
     <Routes>
       <Route element={<QrShell />}>
@@ -90,7 +82,9 @@ export function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
-        <AppRoutes />
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
   );

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { LoadingState, useToast } from "@/components/ui";
+import { useAuth } from "@/context/AuthContext";
 import {
   TENANT_PRESETS,
   checkAuthGatewayHealth,
   formatLoginError,
-  getAuthenticatedUser,
-  loginStaff,
   normalizeTenantSlug,
   validateLoginForm,
   type AuthGatewayHealth,
@@ -36,7 +36,8 @@ export function LoginPage() {
   const location = useLocation();
   const requestedFrom =
     (location.state as LoginLocationState | null)?.from ?? null;
-  const existingUser = getAuthenticatedUser();
+  const { user, isInitializing, login } = useAuth();
+  const { showToast } = useToast();
 
   const [selectedPreset, setSelectedPreset] = useState<TenantSelection>(
     TENANT_PRESETS[0].slug,
@@ -74,10 +75,18 @@ export function LoginPage() {
     };
   }, [probeGateway]);
 
-  if (existingUser) {
+  if (isInitializing && !user) {
+    return (
+      <section className="mx-auto max-w-md py-4 sm:py-8">
+        <LoadingState label="Checking active session..." />
+      </section>
+    );
+  }
+
+  if (user) {
     return (
       <Navigate
-        to={resolvePostLoginRedirect(existingUser.role, requestedFrom)}
+        to={resolvePostLoginRedirect(user.role, requestedFrom)}
         replace
       />
     );
@@ -122,10 +131,14 @@ export function LoginPage() {
     setIsSubmitting(true);
 
     try {
-      const response = await loginStaff({
+      const response = await login({
         tenant_slug: activeTenantSlug,
         email,
         password,
+      });
+      showToast({
+        title: `Welcome, ${response.user.full_name}`,
+        variant: "success",
       });
       navigate(
         resolvePostLoginRedirect(response.user.role, requestedFrom),

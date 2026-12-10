@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { getAuthenticatedUser, logoutStaff } from "@/lib/auth";
+import { useAuth } from "@/context/AuthContext";
 import {
   getAllowedStaffRoutes,
   type StaffRoutePath,
@@ -32,7 +32,7 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const currentUser = getAuthenticatedUser();
+  const { user: currentUser, logout } = useAuth();
   const accessDeniedNotice =
     (location.state as AppShellLocationState | null)?.accessDeniedNotice ??
     null;
@@ -66,7 +66,7 @@ export function AppShell() {
   const handleSignOut = async () => {
     setIsSigningOut(true);
     try {
-      await logoutStaff();
+      await logout();
       navigate("/login", { replace: true });
     } finally {
       setIsSigningOut(false);
