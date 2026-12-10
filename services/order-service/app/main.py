@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -17,6 +17,7 @@ from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import OrderServiceSettings
 from .idempotency import IdempotencyKeyMiddleware
+from .router import SoldOutError
 from .router import router as order_router
 
 SERVICE_NAME = "order-service"
@@ -84,6 +85,20 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.exception_handler(SoldOutError)
+    async def sold_out_exception_handler(
+        request: Request,
+        exc: SoldOutError,
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": "This item is currently sold out",
+                "menu_item_id": str(exc.menu_item_id),
+            },
+        )
 
     application.include_router(order_router)
 

@@ -1,18 +1,20 @@
-"""Waiter/Manager order creation routes with PostgreSQL idempotency replay (Day 07)."""
+"""Waiter/Manager order creation routes with atomic stock reservation & events (Day 07-08)."""
 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated
-from uuid import uuid4
+from typing import Annotated, Any
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.audit import AuditAction, write_audit_log
 from shared.auth import CurrentUser, require_waiter_or_manager
 from shared.db import get_tenant_db_session
 from shared.models import (
@@ -22,7 +24,15 @@ from shared.models import (
     OrderSource,
     OrderStatus,
     RestaurantTable,
+    TableStatus,
     Tenant,
+)
+from shared.redis_client import (
+    enqueue_stock_deduction,
+    invalidate_menu_cache,
+    kds_channel,
+    publish_event,
+    tables_channel,
 )
 
 from .config import OrderServiceSettings
@@ -43,6 +53,40 @@ from .schemas import OrderCreate, OrderItemOut, OrderOut, format_money
 router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
 
 MONEY_QUANT = Decimal("0.01")
+
+_RESERVE_STOCK_SQL = text(
+    """
+    UPDATE menu_items
+    SET stock_qty = stock_qty - :qty,
+        updated_at = :now
+    WHERE id = :item_id
+      AND tenant_id = :tenant_id
+      AND is_available = TRUE
+      AND stock_qty >= :qty
+    RETURNING id, name, price, stock_qty
+    """
+)
+
+
+class SoldOutError(Exception):
+    """Raised when an ordered menu item lacks stock or availability to force rollback."""
+
+    def __init__(self, menu_item_id: UUID) -> None:
+        self.menu_item_id = menu_item_id
+        super().__init__(f"Menu item {menu_item_id} is sold out")
+
+
+@dataclass(frozen=True, slots=True)
+class _ReservedMenuItem:
+    id: UUID
+    name: str
+    price: Decimal
+    remaining_stock: int
+
+
+def _format_utc_z(dt: datetime) -> str:
+    aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return aware.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _resolve_idempotency_key(request: Request) -> str:
@@ -108,36 +152,57 @@ async def create_order(
             detail="Table not found.",
         )
 
-    requested_ids = list(dict.fromkeys(item.menu_item_id for item in body.items))
-    menu_rows = (
-        await session.execute(
-            select(MenuItem).where(
-                MenuItem.tenant_id == current_user.tenant_id,
-                MenuItem.id.in_(requested_ids),
-            )
-        )
-    ).scalars().all()
-    menu_by_id = {row.id: row for row in menu_rows}
-
-    total_qty_by_item: dict = defaultdict(int)
+    total_qty_by_item: dict[UUID, int] = defaultdict(int)
     for item_in in body.items:
-        if item_in.menu_item_id not in menu_by_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Menu item not found.",
-            )
         total_qty_by_item[item_in.menu_item_id] += item_in.quantity
 
-    for item_id, total_qty in total_qty_by_item.items():
-        menu_item = menu_by_id[item_id]
-        if not menu_item.is_available or menu_item.stock_qty < total_qty:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "detail": "This item is currently sold out",
-                    "menu_item_id": str(menu_item.id),
-                },
-            )
+    now = datetime.now(UTC)
+    reserved_by_id: dict[UUID, _ReservedMenuItem] = {}
+    stock_job_items: list[dict[str, Any]] = []
+
+    # Reserve stock in deterministic ascending menu_item_id order to avoid deadlocks (§5.3).
+    for item_id, total_qty in sorted(total_qty_by_item.items(), key=lambda pair: str(pair[0])):
+        reserve_res = await session.execute(
+            _RESERVE_STOCK_SQL,
+            {
+                "item_id": item_id,
+                "tenant_id": current_user.tenant_id,
+                "qty": total_qty,
+                "now": now,
+            },
+        )
+        reserved_row = reserve_res.mappings().first()
+        if reserved_row is None:
+            existing_item_id = (
+                await session.execute(
+                    select(MenuItem.id).where(
+                        MenuItem.id == item_id,
+                        MenuItem.tenant_id == current_user.tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_item_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Menu item not found.",
+                )
+            raise SoldOutError(item_id)
+
+        remaining_stock = int(reserved_row["stock_qty"])
+        reserved_item = _ReservedMenuItem(
+            id=UUID(str(reserved_row["id"])),
+            name=str(reserved_row["name"]),
+            price=Decimal(reserved_row["price"]),
+            remaining_stock=remaining_stock,
+        )
+        reserved_by_id[reserved_item.id] = reserved_item
+        stock_job_items.append(
+            {
+                "menu_item_id": str(reserved_item.id),
+                "quantity": total_qty,
+                "remaining_stock": remaining_stock,
+            }
+        )
 
     currency = (
         await session.execute(
@@ -145,15 +210,15 @@ async def create_order(
         )
     ).scalar_one_or_none() or settings.default_currency
 
-    now = datetime.now(UTC)
     order_id = uuid4()
     subtotal = Decimal("0.00")
     order_items_out: list[OrderItemOut] = []
     order_item_models: list[OrderItem] = []
+    kds_items: list[dict[str, Any]] = []
 
     for item_in in body.items:
-        menu_item = menu_by_id[item_in.menu_item_id]
-        unit_price = Decimal(menu_item.price).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        reserved_item = reserved_by_id[item_in.menu_item_id]
+        unit_price = reserved_item.price.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
         line_total = (unit_price * item_in.quantity).quantize(
             MONEY_QUANT,
             rounding=ROUND_HALF_UP,
@@ -165,8 +230,8 @@ async def create_order(
                 id=uuid4(),
                 tenant_id=current_user.tenant_id,
                 order_id=order_id,
-                menu_item_id=menu_item.id,
-                item_name=menu_item.name,
+                menu_item_id=reserved_item.id,
+                item_name=reserved_item.name,
                 quantity=item_in.quantity,
                 unit_price=unit_price,
                 line_total=line_total,
@@ -176,14 +241,25 @@ async def create_order(
         )
         order_items_out.append(
             OrderItemOut(
-                menu_item_id=menu_item.id,
-                name=menu_item.name,
+                menu_item_id=reserved_item.id,
+                name=reserved_item.name,
                 quantity=item_in.quantity,
                 unit_price=format_money(unit_price),
                 line_total=format_money(line_total),
                 notes=item_in.notes,
             )
         )
+        kds_items.append(
+            {
+                "menu_item_id": str(reserved_item.id),
+                "name": reserved_item.name,
+                "quantity": item_in.quantity,
+                "notes": item_in.notes,
+            }
+        )
+
+    table.status = TableStatus.AWAITING_ORDER.value
+    table.updated_at = now
 
     order = Order(
         id=order_id,
@@ -228,5 +304,66 @@ async def create_order(
         ttl_hours=settings.idempotency_ttl_hours,
         now=now,
     )
+
+    await write_audit_log(
+        session,
+        tenant_id=current_user.tenant_id,
+        action=AuditAction.ORDER_CREATED,
+        entity_type="order",
+        entity_id=order_id,
+        user_id=current_user.id,
+        metadata={
+            "table_id": str(table.id),
+            "table_number": table.table_number,
+            "source": OrderSource.WAITER.value,
+            "item_count": len(order_item_models),
+            "subtotal": format_money(subtotal),
+        },
+    )
+    await session.flush()
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        timestamp_z = _format_utc_z(now)
+        await publish_event(
+            redis_client,
+            kds_channel(current_user.tenant_id),
+            {
+                "event": "new_order",
+                "tenant_id": str(current_user.tenant_id),
+                "order_id": str(order_id),
+                "table_id": str(table.id),
+                "table_number": table.table_number,
+                "table_name": table.name,
+                "source": OrderSource.WAITER.value,
+                "status": OrderStatus.PENDING.value,
+                "items": kds_items,
+                "created_at": timestamp_z,
+            },
+        )
+        await publish_event(
+            redis_client,
+            tables_channel(current_user.tenant_id),
+            {
+                "event": "table_status_changed",
+                "tenant_id": str(current_user.tenant_id),
+                "table_id": str(table.id),
+                "table_number": table.table_number,
+                "status": TableStatus.AWAITING_ORDER.value,
+                "timestamp": timestamp_z,
+            },
+        )
+        await enqueue_stock_deduction(
+            redis_client,
+            {
+                "job_id": str(uuid4()),
+                "tenant_id": str(current_user.tenant_id),
+                "order_id": str(order_id),
+                "items": stock_job_items,
+                "created_at": timestamp_z,
+                "attempt": 1,
+            },
+        )
+        await invalidate_menu_cache(redis_client, current_user.tenant_id)
 
     return order_out
