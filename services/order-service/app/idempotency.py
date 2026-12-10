@@ -1,4 +1,4 @@
-"""Idempotency-Key header middleware and canonical request hash helpers (NFR-8)."""
+"""Idempotency-Key header middleware, canonical hashing, and PostgreSQL ledger helpers (NFR-8)."""
 
 from __future__ import annotations
 
@@ -7,15 +7,19 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
+
+from shared.models import IdempotencyKey
 
 from .schemas import OrderItemIn
 
@@ -122,6 +126,91 @@ def evaluate_existing_record(
     if existing.request_hash == request_hash:
         return IdempotencyDecision(action=IdempotencyAction.REPLAY, record=existing)
     return IdempotencyDecision(action=IdempotencyAction.CONFLICT, record=existing)
+
+
+async def acquire_idempotency_lock(
+    session: AsyncSession,
+    tenant_id: UUID,
+    key: str,
+) -> None:
+    """Serialize concurrent transactions sharing `(tenant_id, key)` via PG advisory xact lock."""
+    lock_key = f"idempotency:{tenant_id}:{key}"
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
+
+
+async def get_idempotency_record(
+    session: AsyncSession,
+    tenant_id: UUID,
+    key: str,
+    *,
+    now: datetime | None = None,
+) -> IdempotencyRecord | None:
+    """Fetch active `idempotency_keys` record for `(tenant_id, key)`, purging expired rows."""
+    row = (
+        await session.execute(
+            select(IdempotencyKey).where(
+                IdempotencyKey.tenant_id == tenant_id,
+                IdempotencyKey.key == key,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if row is None:
+        return None
+
+    current_now = now or datetime.now(UTC)
+    expires_at = (
+        row.expires_at.replace(tzinfo=UTC)
+        if row.expires_at.tzinfo is None
+        else row.expires_at.astimezone(UTC)
+    )
+    if expires_at <= current_now:
+        await session.delete(row)
+        await session.flush()
+        return None
+
+    return IdempotencyRecord(
+        tenant_id=row.tenant_id,
+        key=row.key,
+        endpoint=row.endpoint,
+        request_hash=row.request_hash,
+        response_status=row.response_status,
+        response_body=dict(row.response_body),
+        expires_at=expires_at,
+    )
+
+
+async def save_idempotency_record(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    key: str,
+    endpoint: str,
+    request_hash: str,
+    response_status: int,
+    response_body: dict[str, Any],
+    ttl_hours: int = 24,
+    now: datetime | None = None,
+) -> IdempotencyKey:
+    """Persist and flush an `idempotency_keys` replay record with 24h TTL."""
+    current_now = now or datetime.now(UTC)
+    record = IdempotencyKey(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        key=key,
+        endpoint=endpoint,
+        request_hash=request_hash,
+        response_status=response_status,
+        response_body=response_body,
+        created_at=current_now,
+        expires_at=current_now + timedelta(hours=ttl_hours),
+    )
+    session.add(record)
+    await session.flush()
+    return record
 
 
 class IdempotencyKeyMiddleware(BaseHTTPMiddleware):

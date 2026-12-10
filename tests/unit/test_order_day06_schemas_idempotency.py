@@ -11,7 +11,7 @@ from types import ModuleType
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import Request
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -236,14 +236,6 @@ def test_idempotency_middleware_enforces_uuid_on_order_creation_routes() -> None
         db_checker=db_ok,
     )
 
-    @app.post("/api/v1/orders")
-    async def dummy_waiter_order(request: Request) -> dict[str, str]:
-        return {"key": request.state.idempotency_key}
-
-    @app.post("/api/v1/qr/{token}/orders")
-    async def dummy_qr_order(token: str, request: Request) -> dict[str, str]:
-        return {"token": token, "key": request.state.idempotency_key}
-
     with TestClient(app) as client:
         # Health & readiness remain unrestricted without Idempotency-Key
         assert client.get("/api/v1/orders/healthz").status_code == 200
@@ -263,11 +255,23 @@ def test_idempotency_middleware_enforces_uuid_on_order_creation_routes() -> None
             assert bad_res.status_code == 400
             assert bad_res.json() == {"detail": idem_mod.MISSING_KEY_DETAIL}
 
-        # Valid uppercase/padded UUID is normalized to lowercase on request.state & response header
+    # Test pure middleware pass-through normalization & header echo on dummy routes
+    mw_app = FastAPI()
+    mw_app.add_middleware(idem_mod.IdempotencyKeyMiddleware)
+
+    @mw_app.post("/api/v1/orders")
+    async def dummy_waiter_order(request: Request) -> dict[str, str]:
+        return {"key": request.state.idempotency_key}
+
+    @mw_app.post("/api/v1/qr/{token}/orders")
+    async def dummy_qr_order(token: str, request: Request) -> dict[str, str]:
+        return {"token": token, "key": request.state.idempotency_key}
+
+    with TestClient(mw_app) as mw_client:
         raw_uuid = UUID("12345678-1234-5678-1234-567812345678")
         padded_upper = f"  {str(raw_uuid).upper()}  "
 
-        waiter_ok = client.post(
+        waiter_ok = mw_client.post(
             "/api/v1/orders",
             headers={"Idempotency-Key": padded_upper},
             json={},
@@ -276,7 +280,7 @@ def test_idempotency_middleware_enforces_uuid_on_order_creation_routes() -> None
         assert waiter_ok.json() == {"key": str(raw_uuid)}
         assert waiter_ok.headers["Idempotency-Key"] == str(raw_uuid)
 
-        qr_ok = client.post(
+        qr_ok = mw_client.post(
             "/api/v1/qr/table-5-token/orders",
             headers={"Idempotency-Key": str(raw_uuid)},
             json={},
