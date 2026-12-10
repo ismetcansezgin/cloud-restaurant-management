@@ -16,6 +16,7 @@ from shared.db import check_database_health, create_db_engine, create_session_fa
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import BillingReportsServiceSettings
+from .router import router as bills_router
 
 SERVICE_NAME = "billing-reports-service"
 
@@ -73,6 +74,12 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.settings = cfg
+    if redis_client is not None:
+        application.state.redis = redis_client
+    if db_engine is not None:
+        application.state.db_engine = db_engine
+    if db_session_factory is not None:
+        application.state.db_session_factory = db_session_factory
 
     application.add_middleware(
         CORSMiddleware,
@@ -81,6 +88,8 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    application.include_router(bills_router)
 
     @application.get("/api/v1/bills/healthz")
     async def healthz() -> dict[str, str]:
