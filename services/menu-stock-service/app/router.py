@@ -10,15 +10,24 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.audit import AuditAction, write_audit_log
 from shared.auth import CurrentUser, get_current_user, require_manager
 from shared.db import get_tenant_db_session
-from shared.models import MenuItem, Tenant
-from shared.redis_client import get_cached_menu, invalidate_menu_cache, set_cached_menu
+from shared.models import MenuItem, StockLedger, Tenant
+from shared.redis_client import (
+    get_cached_menu,
+    invalidate_menu_cache,
+    publish_event,
+    set_cached_menu,
+    tables_channel,
+)
 
 from .config import MenuStockServiceSettings
 from .schemas import (
     MenuItemCreateRequest,
     MenuItemOut,
+    MenuItemStockOut,
+    MenuItemStockUpdateRequest,
     MenuItemUpdateRequest,
     MenuListResponse,
     format_price,
@@ -191,3 +200,95 @@ async def update_menu_item(
         await invalidate_menu_cache(redis_client, current_user.tenant_id)
 
     return MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+
+
+@router.patch(
+    "/{item_id}/stock",
+    response_model=MenuItemStockOut,
+    status_code=status.HTTP_200_OK,
+)
+async def update_menu_item_stock(
+    item_id: UUID,
+    body: MenuItemStockUpdateRequest,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(require_manager)],
+    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+) -> MenuItemStockOut:
+    """Update menu item stock, log ledger & audit rows, clear cache, and publish event (FR-6)."""
+    item = (
+        await session.execute(
+            select(MenuItem).where(
+                MenuItem.id == item_id,
+                MenuItem.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Menu item not found.",
+        )
+
+    previous_stock = item.stock_qty
+    delta_qty = body.stock_qty - previous_stock
+    now = datetime.now(UTC)
+
+    item.stock_qty = body.stock_qty
+    item.updated_at = now
+
+    session.add(
+        StockLedger(
+            tenant_id=current_user.tenant_id,
+            job_id=None,
+            order_id=None,
+            menu_item_id=item.id,
+            delta_qty=delta_qty,
+            remaining_stock=body.stock_qty,
+            reason=body.reason,
+            created_by_user_id=current_user.id,
+            created_at=now,
+        )
+    )
+    await session.flush()
+
+    await write_audit_log(
+        session,
+        tenant_id=current_user.tenant_id,
+        action=AuditAction.STOCK_UPDATED,
+        entity_type="menu_item",
+        entity_id=item.id,
+        user_id=current_user.id,
+        metadata={
+            "previous_stock": previous_stock,
+            "stock_qty": body.stock_qty,
+            "delta_qty": delta_qty,
+            "reason": body.reason,
+        },
+    )
+
+    is_sold_out = item.stock_qty <= 0 or not item.is_available
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        await invalidate_menu_cache(redis_client, current_user.tenant_id)
+        await publish_event(
+            redis_client,
+            tables_channel(current_user.tenant_id),
+            {
+                "event": "stock_updated",
+                "tenant_id": str(current_user.tenant_id),
+                "menu_item_id": str(item.id),
+                "stock_qty": item.stock_qty,
+                "is_sold_out": is_sold_out,
+                "timestamp": now,
+            },
+        )
+
+    return MenuItemStockOut(
+        id=item.id,
+        name=item.name,
+        stock_qty=item.stock_qty,
+        is_available=item.is_available,
+        is_sold_out=is_sold_out,
+        updated_at=now,
+    )
