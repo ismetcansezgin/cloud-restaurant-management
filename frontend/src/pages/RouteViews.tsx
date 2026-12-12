@@ -1,8 +1,15 @@
+import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
-import { Badge, EmptyState, TableGridSkeleton } from "@/components/ui";
+import { Badge, EmptyState } from "@/components/ui";
+import { TablePlanGrid } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { ENV } from "@/lib/env";
+import {
+  PREVIEW_TABLES,
+  type TablePlanItem,
+} from "@/lib/tablePlan";
+import type { TableStatus } from "@/types/api";
 
 interface PortalShellCardProps {
   title: string;
@@ -60,21 +67,88 @@ function PortalShellCard({
 }
 
 export function WaiterView() {
+  const [tables, setTables] = useState<TablePlanItem[]>(() => [
+    ...PREVIEW_TABLES,
+  ]);
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(
+    PREVIEW_TABLES[4]?.id ?? null,
+  );
+  const [hasPreviewEdits, setHasPreviewEdits] = useState(false);
+
+  const selectedTable = useMemo(
+    () => tables.find((table) => table.id === selectedTableId) ?? null,
+    [tables, selectedTableId],
+  );
+
+  const handleQuickStatusChange = (
+    table: TablePlanItem,
+    nextStatus: TableStatus,
+  ) => {
+    setTables((prev) =>
+      prev.map((item) =>
+        item.id === table.id
+          ? {
+              ...item,
+              status: nextStatus,
+              updated_at: new Date().toISOString(),
+            }
+          : item,
+      ),
+    );
+    setSelectedTableId(table.id);
+    setHasPreviewEdits(true);
+  };
+
+  const handleResetPreview = () => {
+    setTables([...PREVIEW_TABLES]);
+    setHasPreviewEdits(false);
+  };
+
   return (
     <PortalShellCard
       title="Waiter Tablet Floor Plan"
       route="/waiter"
       roles="waiter, manager"
       requirements="US-1, FR-1, FR-5, NFR-7, NFR-8"
-      description="Live color-coded table grid and idempotent order entry drawer."
+      description="Live color-coded table grid (Green Empty, Blue Occupied, Yellow Awaiting Order) ready for API & WebSocket binding."
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <TableStatusBadge status="empty" />
-          <TableStatusBadge status="occupied" />
-          <TableStatusBadge status="awaiting_order" />
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-subtle bg-surface-muted/70 px-4 py-3 text-xs">
+          {selectedTable ? (
+            <div className="flex flex-wrap items-center gap-2.5 text-ink-secondary">
+              <span className="font-semibold text-ink-primary">
+                Selected: {selectedTable.name} (#{selectedTable.table_number})
+              </span>
+              <TableStatusBadge status={selectedTable.status} />
+              <span>· {selectedTable.capacity} seats</span>
+              <span className="hidden sm:inline">
+                · Ready for Day 15 GET /api/v1/tables &amp; WS sync
+              </span>
+            </div>
+          ) : (
+            <span className="text-ink-secondary">
+              Tap a table card to inspect its live floor status and prepare an
+              order.
+            </span>
+          )}
+
+          {hasPreviewEdits && (
+            <button
+              type="button"
+              onClick={handleResetPreview}
+              className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+            >
+              Reset Preview
+            </button>
+          )}
         </div>
-        <TableGridSkeleton count={4} />
+
+        <TablePlanGrid
+          tables={tables}
+          selectedTableId={selectedTableId}
+          onSelectTable={(table) => setSelectedTableId(table.id)}
+          onQuickStatusChange={handleQuickStatusChange}
+        />
       </div>
     </PortalShellCard>
   );
