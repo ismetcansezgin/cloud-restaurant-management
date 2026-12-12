@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { ENV } from "@/lib/env";
 import {
   getAllowedStaffRoutes,
   type StaffRoutePath,
 } from "@/lib/routeAccess";
 import { storage, type ThemeMode } from "@/lib/storage";
+import { WS_DEBUG_ROUTE } from "@/lib/wsDebugHarness";
 
 interface AppShellLocationState {
   accessDeniedNotice?: string;
@@ -46,6 +48,9 @@ export function AppShell() {
           label: ROUTE_LABELS[route],
         })),
         QR_DEMO_LINK,
+        ...(ENV.wsDebugEnabled
+          ? [{ to: WS_DEBUG_ROUTE, label: "WS Debug" }]
+          : []),
       ]
     : [{ to: "/login", label: "Login" }, QR_DEMO_LINK];
 
