@@ -17,7 +17,10 @@ class RealtimeGatewaySettings(BaseSettings):
     jwt_algorithm: str = "HS256"
 
     realtime_gateway_port: int = 8005
-    ws_idle_timeout_seconds: int = 60
+    ws_idle_timeout_seconds: float = 60.0
+    ws_pubsub_poll_timeout_seconds: float = 0.02
+    ws_send_timeout_seconds: float = 5.0
+    ws_pubsub_reconnect_delay_seconds: float = 0.5
 
     @property
     def cors_origin_list(self) -> list[str]:

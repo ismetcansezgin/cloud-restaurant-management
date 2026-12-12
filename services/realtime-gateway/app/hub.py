@@ -1,0 +1,390 @@
+"""Tenant-isolated room manager and single-owner Redis Pub/Sub fan-out hub."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from fastapi import WebSocket
+
+from shared.redis_client import kds_channel, tables_channel
+
+from .auth import is_event_permitted
+
+
+def redis_channel_name(tenant_id: str, logical_channel: str) -> str:
+    """Resolve logical channel (`kds` or `tables`) to tenant-scoped Redis Pub/Sub channel."""
+    if logical_channel == "kds":
+        return kds_channel(tenant_id)
+    if logical_channel == "tables":
+        return tables_channel(tenant_id)
+    raise ValueError(f"Unsupported logical WebSocket channel: {logical_channel!r}")
+
+
+def parse_redis_channel(channel_name: str) -> tuple[str, str] | None:
+    """Parse `tenant:{tenant_id}:{kds|tables}` into `(tenant_id, logical_channel)`."""
+    parts = channel_name.split(":")
+    if len(parts) != 3 or parts[0] != "tenant" or parts[2] not in {"kds", "tables"}:
+        return None
+    if not parts[1]:
+        return None
+    return parts[1], parts[2]
+
+
+@dataclass(eq=False, slots=True)
+class ClientConnection:
+    """Active authenticated WebSocket connection bound to a tenant and role."""
+
+    websocket: WebSocket
+    tenant_id: str
+    user_id: str
+    role: str
+    channels: frozenset[str]
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def send_json(
+        self,
+        payload: dict[str, Any],
+        *,
+        send_timeout: float = 5.0,
+    ) -> bool:
+        """Serialize and send a JSON frame safely under a per-socket write lock."""
+        try:
+            async with self.send_lock:
+                await asyncio.wait_for(
+                    self.websocket.send_json(payload),
+                    timeout=send_timeout,
+                )
+            return True
+        except Exception:
+            return False
+
+
+class TenantRoomHub:
+    """Bridges Redis Pub/Sub tenant channels to per-tenant, role-filtered WebSocket rooms."""
+
+    def __init__(
+        self,
+        redis_client: Any,
+        *,
+        poll_timeout: float = 0.02,
+        send_timeout: float = 5.0,
+        reconnect_delay: float = 0.5,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        self._redis = redis_client
+        self._poll_timeout = poll_timeout
+        self._send_timeout = send_timeout
+        self._reconnect_delay = reconnect_delay
+        self._logger = logger or logging.getLogger("realtime-gateway.hub")
+
+        self._rooms: dict[tuple[str, str], set[ClientConnection]] = {}
+        self._subscribed_channels: set[str] = set()
+        self._sync_waiters: list[asyncio.Event] = []
+
+        self._wakeup = asyncio.Event()
+        self._stop_event = asyncio.Event()
+        self._listener_task: asyncio.Task[None] | None = None
+        self._pubsub: Any | None = None
+        self._get_message_fn: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
+
+    @property
+    def active_connection_count(self) -> int:
+        """Return the number of unique active WebSocket connections across all rooms."""
+        unique: set[ClientConnection] = set()
+        for conns in self._rooms.values():
+            unique.update(conns)
+        return len(unique)
+
+    @property
+    def active_room_count(self) -> int:
+        """Return the number of active `(tenant_id, channel)` rooms."""
+        return len(self._rooms)
+
+    @property
+    def subscribed_channels(self) -> set[str]:
+        """Return a snapshot of currently subscribed Redis Pub/Sub channel names."""
+        return set(self._subscribed_channels)
+
+    def _desired_channels(self) -> set[str]:
+        return {
+            redis_channel_name(tenant_id, logical_channel)
+            for tenant_id, logical_channel in self._rooms
+        }
+
+    def _listener_running(self) -> bool:
+        return self._listener_task is not None and not self._listener_task.done()
+
+    async def start(self) -> None:
+        """Start the single-owner Redis Pub/Sub listener if Redis supports `pubsub()`."""
+        self._stop_event.clear()
+        if self._redis is None or not callable(getattr(self._redis, "pubsub", None)):
+            return
+        if self._listener_running():
+            return
+        self._listener_task = asyncio.create_task(
+            self._listener_loop(),
+            name="realtime-gateway-pubsub-hub",
+        )
+
+    async def stop(self) -> None:
+        """Stop the Pub/Sub listener and close any remaining WebSocket connections."""
+        self._stop_event.set()
+        self._wakeup.set()
+
+        for waiter in self._sync_waiters:
+            waiter.set()
+        self._sync_waiters.clear()
+
+        if self._listener_task is not None:
+            self._listener_task.cancel()
+            try:
+                await self._listener_task
+            except asyncio.CancelledError:
+                pass
+            self._listener_task = None
+
+        await self._close_pubsub()
+
+        unique_conns: set[ClientConnection] = set()
+        for conns in self._rooms.values():
+            unique_conns.update(conns)
+        self._rooms.clear()
+
+        for conn in unique_conns:
+            try:
+                await conn.websocket.close(code=1001, reason="Server shutting down")
+            except Exception:
+                pass
+
+    async def register(self, conn: ClientConnection) -> None:
+        """Register `conn` in its authorized rooms and wait for Redis channel subscription."""
+        needs_subscribe = False
+        for channel in conn.channels:
+            room_key = (conn.tenant_id, channel)
+            room = self._rooms.setdefault(room_key, set())
+            room.add(conn)
+            if redis_channel_name(conn.tenant_id, channel) not in self._subscribed_channels:
+                needs_subscribe = True
+
+        if not self._listener_running() or not needs_subscribe:
+            return
+
+        ready_event = asyncio.Event()
+        self._sync_waiters.append(ready_event)
+        self._wakeup.set()
+        try:
+            await asyncio.wait_for(ready_event.wait(), timeout=2.0)
+        except TimeoutError:
+            if ready_event in self._sync_waiters:
+                self._sync_waiters.remove(ready_event)
+
+    async def unregister(self, conn: ClientConnection) -> None:
+        """Remove `conn` from all rooms and trigger cleanup of idle Redis subscriptions."""
+        removed_room = False
+        for channel in conn.channels:
+            room_key = (conn.tenant_id, channel)
+            room = self._rooms.get(room_key)
+            if room is None:
+                continue
+            room.discard(conn)
+            if not room:
+                del self._rooms[room_key]
+                removed_room = True
+
+        if removed_room and self._listener_running():
+            self._wakeup.set()
+
+    async def broadcast_event(
+        self,
+        tenant_id: str,
+        logical_channel: str,
+        payload: dict[str, Any],
+    ) -> int:
+        """Deliver a validated canonical event to authorized connections in the tenant room."""
+        room = list(self._rooms.get((tenant_id, logical_channel), ()))
+        if not room:
+            return 0
+
+        targets = [
+            conn
+            for conn in room
+            if is_event_permitted(
+                client_tenant_id=conn.tenant_id,
+                client_role=conn.role,
+                client_channels=conn.channels,
+                logical_channel=logical_channel,
+                payload=payload,
+            )
+        ]
+        if not targets:
+            return 0
+
+        results = await asyncio.gather(
+            *(conn.send_json(payload, send_timeout=self._send_timeout) for conn in targets),
+        )
+
+        delivered = 0
+        for conn, ok in zip(targets, results, strict=True):
+            if ok:
+                delivered += 1
+            else:
+                await self.unregister(conn)
+        return delivered
+
+    def _build_message_reader(
+        self,
+        pubsub: Any,
+    ) -> Callable[[], Awaitable[dict[str, Any] | None]]:
+        get_message = pubsub.get_message
+        params = inspect.signature(get_message).parameters
+        has_ignore = "ignore_subscribe_messages" in params
+
+        if "timeout" in params:
+            if has_ignore:
+                return lambda: get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=self._poll_timeout,
+                )
+            return lambda: get_message(timeout=self._poll_timeout)
+
+        if "wait_seconds" in params:
+            if has_ignore:
+                return lambda: get_message(
+                    ignore_subscribe_messages=True,
+                    wait_seconds=self._poll_timeout,
+                )
+            return lambda: get_message(wait_seconds=self._poll_timeout)
+
+        if has_ignore:
+            return lambda: get_message(ignore_subscribe_messages=True)
+        return lambda: get_message()
+
+    async def _ensure_pubsub(self) -> Any:
+        if self._pubsub is None:
+            pubsub = self._redis.pubsub(ignore_subscribe_messages=True)
+            self._pubsub = pubsub
+            self._get_message_fn = self._build_message_reader(pubsub)
+        return self._pubsub
+
+    async def _close_pubsub(self) -> None:
+        pubsub = self._pubsub
+        self._pubsub = None
+        self._get_message_fn = None
+        if pubsub is not None:
+            try:
+                if self._subscribed_channels and callable(getattr(pubsub, "unsubscribe", None)):
+                    await pubsub.unsubscribe(*sorted(self._subscribed_channels))
+            except Exception:
+                pass
+            try:
+                if callable(getattr(pubsub, "aclose", None)):
+                    await pubsub.aclose()
+                elif callable(getattr(pubsub, "close", None)):
+                    res = pubsub.close()
+                    if inspect.isawaitable(res):
+                        await res
+            except Exception:
+                pass
+        self._subscribed_channels.clear()
+
+    def _release_sync_waiters(self) -> None:
+        if not self._sync_waiters:
+            return
+        waiters = list(self._sync_waiters)
+        self._sync_waiters.clear()
+        for waiter in waiters:
+            waiter.set()
+
+    async def _reconcile_subscriptions(self) -> None:
+        desired = self._desired_channels()
+        to_subscribe = sorted(desired - self._subscribed_channels)
+        to_unsubscribe = sorted(self._subscribed_channels - desired)
+
+        if to_subscribe or to_unsubscribe:
+            pubsub = await self._ensure_pubsub()
+            if to_subscribe:
+                await pubsub.subscribe(*to_subscribe)
+                self._subscribed_channels.update(to_subscribe)
+            if to_unsubscribe:
+                await pubsub.unsubscribe(*to_unsubscribe)
+                self._subscribed_channels.difference_update(to_unsubscribe)
+
+        self._release_sync_waiters()
+
+    async def _handle_pubsub_message(self, message: dict[str, Any]) -> None:
+        if message.get("type") != "message":
+            return
+
+        raw_channel = message.get("channel")
+        channel_name = (
+            raw_channel.decode("utf-8", errors="replace")
+            if isinstance(raw_channel, bytes)
+            else str(raw_channel or "")
+        )
+        parsed_channel = parse_redis_channel(channel_name)
+        if parsed_channel is None:
+            return
+        tenant_id, logical_channel = parsed_channel
+
+        raw_data = message.get("data")
+        if isinstance(raw_data, bytes):
+            raw_data = raw_data.decode("utf-8", errors="replace")
+        if not isinstance(raw_data, str):
+            return
+
+        try:
+            payload = json.loads(raw_data)
+        except json.JSONDecodeError:
+            self._logger.warning(
+                "invalid_pubsub_json",
+                extra={"fields": {"channel": channel_name}},
+            )
+            return
+
+        if not isinstance(payload, dict):
+            return
+
+        await self.broadcast_event(tenant_id, logical_channel, payload)
+
+    async def _listener_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                await self._reconcile_subscriptions()
+                if self._stop_event.is_set():
+                    break
+
+                if not self._subscribed_channels:
+                    self._wakeup.clear()
+                    # Re-check state after clearing wakeup to avoid lost wakeups.
+                    if (
+                        self._stop_event.is_set()
+                        or self._desired_channels() != self._subscribed_channels
+                        or self._sync_waiters
+                    ):
+                        continue
+                    await self._wakeup.wait()
+                    continue
+
+                if self._get_message_fn is None:
+                    continue
+
+                message = await self._get_message_fn()
+                if message is not None:
+                    await self._handle_pubsub_message(message)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._logger.warning(
+                    "pubsub_listener_error",
+                    extra={"fields": {"error": str(exc)}},
+                )
+                await self._close_pubsub()
+                self._release_sync_waiters()
+                if not self._stop_event.is_set():
+                    await asyncio.sleep(self._reconnect_delay)

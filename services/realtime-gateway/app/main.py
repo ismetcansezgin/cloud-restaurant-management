@@ -1,52 +1,55 @@
-"""FastAPI WebSocket gateway entrypoint and health/readiness probes."""
+"""FastAPI WebSocket gateway entrypoint, health/readiness probes, and /ws handler."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-import jwt
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from jwt import PyJWTError
 
 from shared.audit import configure_json_logging
-from shared.redis_client import close_redis, create_redis_client, is_jti_revoked, ping_redis
+from shared.redis_client import close_redis, create_redis_client, ping_redis
 
+from .auth import (
+    CANONICAL_EVENT_CHANNELS,
+    ROLE_ALLOWED_CHANNELS,
+    ROLE_ALLOWED_EVENTS,
+    WS_CLOSE_FORBIDDEN_CHANNEL,
+    WS_CLOSE_UNAUTHORIZED,
+    authenticate_websocket,
+    extract_token,
+    parse_channels,
+)
 from .config import RealtimeGatewaySettings
+from .hub import ClientConnection, TenantRoomHub
 
 SERVICE_NAME = "realtime-gateway"
 
-ROLE_ALLOWED_CHANNELS: dict[str, set[str]] = {
-    "waiter": {"tables", "kds"},
-    "chef": {"kds"},
-    "cashier": {"tables", "kds"},
-    "manager": {"tables", "kds"},
-}
+# Preserve Day 04 symbol names for callers/tests importing from app.main.
+_extract_token = extract_token
+_parse_channels = parse_channels
+
+__all__ = [
+    "CANONICAL_EVENT_CHANNELS",
+    "ROLE_ALLOWED_CHANNELS",
+    "ROLE_ALLOWED_EVENTS",
+    "SERVICE_NAME",
+    "WS_CLOSE_FORBIDDEN_CHANNEL",
+    "WS_CLOSE_UNAUTHORIZED",
+    "_extract_token",
+    "_parse_channels",
+    "app",
+    "create_app",
+]
 
 
-def _extract_token(websocket: WebSocket) -> str | None:
-    query_token = websocket.query_params.get("token")
-    if query_token:
-        return query_token.strip()
-    auth_header = websocket.headers.get("authorization")
-    if auth_header and auth_header.lower().startswith("bearer "):
-        return auth_header[7:].strip()
-    return None
-
-
-def _parse_channels(raw_channels: str | None, role: str) -> list[str] | None:
-    allowed = ROLE_ALLOWED_CHANNELS.get(role, set())
-    if raw_channels is None or not raw_channels.strip():
-        return sorted(allowed)
-    requested = [part.strip() for part in raw_channels.split(",") if part.strip()]
-    if not requested or any(channel not in allowed for channel in requested):
-        return None
-    # Preserve order while removing duplicates
-    return list(dict.fromkeys(requested))
+def _utc_now_z() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def create_app(
@@ -64,10 +67,20 @@ def create_app(
         application.state.redis = (
             redis_client if redis_client is not None else create_redis_client(cfg.redis_url)
         )
+        hub = TenantRoomHub(
+            application.state.redis,
+            poll_timeout=cfg.ws_pubsub_poll_timeout_seconds,
+            send_timeout=cfg.ws_send_timeout_seconds,
+            reconnect_delay=cfg.ws_pubsub_reconnect_delay_seconds,
+            logger=logger,
+        )
+        application.state.hub = hub
+        await hub.start()
         logger.info("service_started", extra={"fields": {"port": cfg.realtime_gateway_port}})
         try:
             yield
         finally:
+            await hub.stop()
             if owns_redis and application.state.redis is not None:
                 await close_redis(application.state.redis)
             logger.info("service_stopped")
@@ -78,6 +91,8 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.settings = cfg
+    if redis_client is not None:
+        application.state.redis = redis_client
 
     application.add_middleware(
         CORSMiddleware,
@@ -107,73 +122,70 @@ def create_app(
 
     @application.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
-        token = _extract_token(websocket)
-        if not token:
-            await websocket.close(code=4401, reason="Unauthorized")
-            return
-
-        try:
-            claims = jwt.decode(
-                token,
-                cfg.jwt_secret_key,
-                algorithms=[cfg.jwt_algorithm],
+        ctx, close_code, close_reason = await authenticate_websocket(
+            websocket,
+            cfg,
+            getattr(application.state, "redis", None),
+        )
+        if ctx is None:
+            await websocket.close(
+                code=close_code or WS_CLOSE_UNAUTHORIZED,
+                reason=close_reason or "Unauthorized",
             )
-        except PyJWTError:
-            await websocket.close(code=4401, reason="Unauthorized")
-            return
-
-        token_type = claims.get("type")
-        tenant_id = claims.get("tenant_id")
-        role = claims.get("role")
-        jti = claims.get("jti")
-        if (
-            token_type != "access"
-            or not tenant_id
-            or role not in ROLE_ALLOWED_CHANNELS
-            or not jti
-        ):
-            await websocket.close(code=4401, reason="Unauthorized")
-            return
-
-        try:
-            if await is_jti_revoked(application.state.redis, str(jti)):
-                await websocket.close(code=4401, reason="Token revoked")
-                return
-        except Exception:
-            await websocket.close(code=4401, reason="Unauthorized")
-            return
-
-        channels = _parse_channels(websocket.query_params.get("channels"), str(role))
-        if channels is None:
-            await websocket.close(code=4403, reason="Forbidden channel")
             return
 
         await websocket.accept()
-        await websocket.send_json(
-            {
-                "type": "connected",
-                "tenant_id": str(tenant_id),
-                "channels": channels,
-            }
+        hub: TenantRoomHub = application.state.hub
+        conn = ClientConnection(
+            websocket=websocket,
+            tenant_id=ctx.tenant_id,
+            user_id=ctx.user_id,
+            role=ctx.role,
+            channels=frozenset(ctx.channels),
         )
+        await hub.register(conn)
 
         try:
+            sent_hello = await conn.send_json(
+                {
+                    "type": "connected",
+                    "tenant_id": ctx.tenant_id,
+                    "channels": list(ctx.channels),
+                },
+                send_timeout=cfg.ws_send_timeout_seconds,
+            )
+            if not sent_hello:
+                return
+
             while True:
-                message = await asyncio.wait_for(
-                    websocket.receive_json(),
+                raw_text = await asyncio.wait_for(
+                    websocket.receive_text(),
                     timeout=cfg.ws_idle_timeout_seconds,
                 )
+                try:
+                    message = json.loads(raw_text)
+                except json.JSONDecodeError:
+                    continue
+
                 if isinstance(message, dict) and message.get("type") == "ping":
-                    await websocket.send_json(
+                    sent_pong = await conn.send_json(
                         {
                             "type": "pong",
-                            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                        }
+                            "timestamp": _utc_now_z(),
+                        },
+                        send_timeout=cfg.ws_send_timeout_seconds,
                     )
+                    if not sent_pong:
+                        break
         except TimeoutError:
-            await websocket.close(code=1000, reason="Idle timeout")
+            try:
+                await websocket.close(code=1000, reason="Idle timeout")
+            except Exception:
+                pass
         except WebSocketDisconnect:
             return
+        finally:
+            await hub.unregister(conn)
 
     return application
 
