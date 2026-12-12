@@ -149,27 +149,21 @@ services:
       retries: 5
       start_period: 5s
 
-  # Temporary placeholder container until Day 06 when @Nizco07 scaffolds
-  # services/menu-stock-service/Dockerfile (keeps Nginx /api/v1/menu/* green).
   menu-stock-service:
     <<: *backend-service
     build:
       context: .
-      dockerfile: Dockerfile.base
-    image: restaurant-saas-base:dev
+      dockerfile: services/menu-stock-service/Dockerfile
+      additional_contexts:
+        - "restaurant-saas-base:dev=service:python-base"
+    image: restaurant-menu-stock-service:dev
     container_name: restaurant-menu-stock-service
-    command: ["python", "-m", "uvicorn", "infra.docker.placeholder_service:app", "--host", "0.0.0.0", "--port", "8002"]
     environment:
       <<: *backend-env
-      PYTHONPATH: /app:/app/services
-      SERVICE_NAME: menu-stock-service
       SERVICE_PORT: "8002"
       MENU_STOCK_SERVICE_PORT: "8002"
-      HEALTH_PREFIX: /api/v1/menu
     ports:
       - "127.0.0.1:${MENU_STOCK_SERVICE_PORT:-8002}:8002"
-    volumes:
-      - ./infra/docker/placeholder_service.py:/app/infra/docker/placeholder_service.py:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8002/api/v1/menu/healthz > /dev/null"]
       interval: 10s
