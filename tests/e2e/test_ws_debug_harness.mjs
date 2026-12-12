@@ -251,4 +251,10 @@ test("WsDebugHarnessPage, App, AppShell, and env wire dev-gated debug harness ro
   assert.match(shellSource, /\bENV\.wsDebugEnabled\b/);
   assert.match(shellSource, /\bWS_DEBUG_ROUTE\b/);
   assert.equal(WS_DEBUG_ROUTE, "/dev/ws-debug");
+
+  const hookSource = readFileSync(
+    resolve(repoRoot, "frontend/src/hooks/useWebSocket.ts"),
+    "utf8",
+  );
+  assert.match(hookSource, /options\.role\s*!==\s*undefined/);
 });

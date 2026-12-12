@@ -291,7 +291,9 @@ export function WsDebugHarnessPage() {
                 className="rounded-lg border border-line-subtle bg-surface-base px-2.5 py-1.5 text-xs text-ink-primary"
               >
                 <option value="query">query (?token=...)</option>
-                <option value="header">header (Bearer)</option>
+                <option value="header">
+                  header (Bearer — custom client; tests 4401 in browser)
+                </option>
                 <option value="both">both</option>
               </select>
             </label>

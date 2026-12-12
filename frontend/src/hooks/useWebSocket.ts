@@ -75,7 +75,8 @@ export function useWebSocket(
   const url = options.url ?? ENV.wsUrl;
   const authMode: WsAuthMode = options.authMode ?? "query";
   const enabled = options.enabled ?? true;
-  const effectiveRole = options.role ?? auth?.user?.role ?? null;
+  const effectiveRole =
+    options.role !== undefined ? options.role : (auth?.user?.role ?? null);
   const requestedChannels = options.channels;
   const explicitToken = options.token;
 
