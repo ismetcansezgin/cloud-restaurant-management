@@ -20,7 +20,15 @@ function resolveDefaultWsUrl(): string {
   return "wss://localhost/ws";
 }
 
+function resolveWsDebugEnabled(): boolean {
+  const flag = import.meta.env.VITE_ENABLE_WS_DEBUG;
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return Boolean(import.meta.env.DEV);
+}
+
 export const ENV = {
   apiBaseUrl: resolveDefaultApiBaseUrl(),
   wsUrl: resolveDefaultWsUrl(),
+  wsDebugEnabled: resolveWsDebugEnabled(),
 } as const;

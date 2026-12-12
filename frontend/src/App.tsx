@@ -10,7 +10,9 @@ import { QrShell } from "@/components/QrShell";
 import { LoadingState, ToastProvider } from "@/components/ui";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { getRoleHomeRoute } from "@/lib/auth";
+import { ENV } from "@/lib/env";
 import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
+import { WS_DEBUG_ROUTE } from "@/lib/wsDebugHarness";
 import { LoginPage } from "@/pages/LoginPage";
 import {
   CashierView,
@@ -19,6 +21,7 @@ import {
   QrOrderView,
   WaiterView,
 } from "@/pages/RouteViews";
+import { WsDebugHarnessPage } from "@/pages/WsDebugHarnessPage";
 
 function RootRedirect() {
   const { user, isInitializing } = useAuth();
@@ -72,6 +75,18 @@ function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        {ENV.wsDebugEnabled && (
+          <Route
+            path={WS_DEBUG_ROUTE}
+            element={
+              <ProtectedRoute
+                allowedRoles={["waiter", "chef", "cashier", "manager"]}
+              >
+                <WsDebugHarnessPage />
+              </ProtectedRoute>
+            }
+          />
+        )}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
