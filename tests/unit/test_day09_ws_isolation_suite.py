@@ -55,16 +55,18 @@ class _InMemoryPubSub:
         self,
         *,
         ignore_subscribe_messages: bool | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109 - mirrors redis.asyncio PubSub.get_message
         wait_seconds: float = 0.0,
     ) -> dict[str, Any] | None:
         del ignore_subscribe_messages
-        if wait_seconds <= 0:
+        effective_wait = timeout if timeout is not None else wait_seconds
+        if effective_wait <= 0:
             try:
                 return self.queue.get_nowait()
             except asyncio.QueueEmpty:
                 return None
         try:
-            return await asyncio.wait_for(self.queue.get(), timeout=wait_seconds)
+            return await asyncio.wait_for(self.queue.get(), timeout=effective_wait)
         except TimeoutError:
             return None
 

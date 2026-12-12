@@ -773,13 +773,13 @@ async def test_ws_multitenant_pubsub_events_never_leak_across_tenants(
             assert all(ev["tenant_id"] == tenant_a_id for ev in a_chef_received)
             await _assert_ws_receives_no_events(ws_a_chef, silence_window=0.2)
 
-            # Drain Tenant A waiter so reverse-direction test starts clean.
+            # Drain Tenant A waiter (`waiter` receives 4 allowed events; `new_order` is excluded).
             a_waiter_received = await _collect_ws_events(
                 ws_a_waiter,
-                expected_count=5,
-                wait_seconds=0.5,
+                expected_count=4,
+                wait_seconds=1.0,
             )
-            assert len(a_waiter_received) >= 4
+            assert {ev["event"] for ev in a_waiter_received} == ROLE_ALLOWED_EVENTS["waiter"]
             assert all(ev["tenant_id"] == tenant_a_id for ev in a_waiter_received)
 
             # Tenant B sockets must receive zero events from Tenant A and remain healthy.
@@ -818,7 +818,13 @@ async def test_ws_multitenant_pubsub_events_never_leak_across_tenants(
             assert [ev["event"] for ev in b_chef_received] == ["new_order"]
             assert b_chef_received[0]["tenant_id"] == tenant_b_id
 
-            await _collect_ws_events(ws_b_waiter, expected_count=2, wait_seconds=0.5)
+            b_waiter_received = await _collect_ws_events(
+                ws_b_waiter,
+                expected_count=1,
+                wait_seconds=1.0,
+            )
+            assert [ev["event"] for ev in b_waiter_received] == ["table_status_changed"]
+            assert b_waiter_received[0]["tenant_id"] == tenant_b_id
 
             await asyncio.gather(
                 _assert_ws_receives_no_events(ws_a_mgr),
@@ -967,7 +973,7 @@ async def test_order_creation_delivers_live_ws_events_under_1s_only_to_origin_te
 
                 chef_events, waiter_events = await asyncio.gather(
                     _collect_ws_events(ws_a_chef, expected_count=1, wait_seconds=1.0),
-                    _collect_ws_events(ws_a_waiter, expected_count=2, wait_seconds=1.0),
+                    _collect_ws_events(ws_a_waiter, expected_count=1, wait_seconds=1.0),
                 )
                 elapsed = time.perf_counter() - started
                 assert elapsed < 1.0, (
@@ -986,6 +992,7 @@ async def test_order_creation_delivers_live_ws_events_under_1s_only_to_origin_te
                 assert table_events[0]["tenant_id"] == tenant_a_id
                 assert table_events[0]["table_id"] == table_id
                 assert table_events[0]["status"] == "awaiting_order"
+                await _assert_ws_receives_no_events(ws_a_waiter, silence_window=0.2)
 
                 await asyncio.gather(
                     _assert_ws_receives_no_events(ws_b_mgr),
