@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Gateway & Backend Verification Script (Day 03–04).
+"""Gateway & Backend Verification Script (Day 03–09).
 
 Validates:
 - HTTP -> HTTPS 301 redirect
 - Strict TLS 1.3 enforcement (TLS 1.2 rejected per NFR-5)
 - All backend microservice /healthz and /readyz routes through Nginx
-- Authenticated WSS /ws upgrade through Nginx to realtime-gateway
+- Authenticated WSS /ws TLS 1.3 upgrade + RFC 6455 Sec-WebSocket-Accept handshake
+- Bidirectional WebSocket frame delivery (`connected`, repeated `ping` -> `pong` keepalive
+  across idle intervals without timeout drops, sub-second round-trip latency per NFR-1)
 
 Usage:
     docker compose up -d --build
@@ -22,6 +24,7 @@ import json
 import os
 import socket
 import ssl
+import struct
 import sys
 import time
 from uuid import uuid4
@@ -30,6 +33,7 @@ HOST = os.getenv("GATEWAY_HOST", "localhost")
 HTTP_PORT = int(os.getenv("NGINX_HTTP_PORT", "80"))
 HTTPS_PORT = int(os.getenv("NGINX_HTTPS_PORT", "443"))
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "change_me_generate_32_byte_hex_secret")
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 EXPECTED_HEALTH_ROUTES: list[tuple[str, str]] = [
     ("/healthz", "nginx-gateway"),
@@ -61,12 +65,101 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _make_hs256_ws_token(secret: str) -> str:
+def compute_ws_accept_key(ws_key: str) -> str:
+    """Compute the RFC 6455 Sec-WebSocket-Accept header value for `ws_key`."""
+    digest = hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def encode_client_ws_frame(
+    payload: bytes,
+    *,
+    opcode: int = 0x1,
+    mask_key: bytes | None = None,
+) -> bytes:
+    """Encode a masked RFC 6455 client-to-server WebSocket frame."""
+    key = mask_key if mask_key is not None else os.urandom(4)
+    if len(key) != 4:
+        raise ValueError("WebSocket mask key must be exactly 4 bytes.")
+
+    length = len(payload)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    header.extend(key)
+
+    masked = bytes(byte ^ key[idx % 4] for idx, byte in enumerate(payload))
+    return bytes(header) + masked
+
+
+def decode_ws_frame(buffer: bytes) -> tuple[int, bytes, bytes]:
+    """Decode one complete RFC 6455 WebSocket frame from `buffer`.
+
+    Returns `(opcode, payload, remaining_bytes)` or raises `ValueError` if incomplete.
+    """
+    if len(buffer) < 2:
+        raise ValueError("Incomplete WebSocket frame header.")
+
+    opcode = buffer[0] & 0x0F
+    masked = bool(buffer[1] & 0x80)
+    length = buffer[1] & 0x7F
+    offset = 2
+
+    if length == 126:
+        if len(buffer) < offset + 2:
+            raise ValueError("Incomplete 16-bit WebSocket payload length.")
+        length = struct.unpack("!H", buffer[offset : offset + 2])[0]
+        offset += 2
+    elif length == 127:
+        if len(buffer) < offset + 8:
+            raise ValueError("Incomplete 64-bit WebSocket payload length.")
+        length = struct.unpack("!Q", buffer[offset : offset + 8])[0]
+        offset += 8
+
+    mask_key = b""
+    if masked:
+        if len(buffer) < offset + 4:
+            raise ValueError("Incomplete WebSocket mask key.")
+        mask_key = buffer[offset : offset + 4]
+        offset += 4
+
+    if len(buffer) < offset + length:
+        raise ValueError("Incomplete WebSocket frame payload.")
+
+    raw_payload = buffer[offset : offset + length]
+    if masked:
+        raw_payload = bytes(byte ^ mask_key[idx % 4] for idx, byte in enumerate(raw_payload))
+    return opcode, raw_payload, buffer[offset + length :]
+
+
+def _recv_ws_frame(sock: ssl.SSLSocket, pending: bytearray) -> tuple[int, bytes]:
+    while True:
+        try:
+            opcode, payload, remainder = decode_ws_frame(bytes(pending))
+            pending[:] = remainder
+            return opcode, payload
+        except ValueError:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise AssertionError(
+                    "WebSocket connection closed before frame completed."
+                ) from None
+            pending.extend(chunk)
+
+
+def _make_hs256_ws_token(secret: str) -> tuple[str, str]:
     now = int(time.time())
+    tenant_id = str(uuid4())
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": str(uuid4()),
-        "tenant_id": str(uuid4()),
+        "tenant_id": tenant_id,
         "role": "waiter",
         "type": "access",
         "jti": str(uuid4()),
@@ -82,7 +175,7 @@ def _make_hs256_ws_token(secret: str) -> str:
         signing_input.encode("ascii"),
         hashlib.sha256,
     ).digest()
-    return f"{signing_input}.{_b64url(signature)}"
+    return f"{signing_input}.{_b64url(signature)}", tenant_id
 
 
 def check_http_redirect() -> None:
@@ -130,10 +223,11 @@ def _check_json_routes(routes: list[tuple[str, str]], *, label: str) -> None:
         print(f"[PASS] {tls_ver} [{label}] GET {path} -> {expected_service}")
 
 
-def check_wss_upgrade() -> None:
+def check_wss_upgrade_and_frames() -> None:
     ctx = _tls13_context()
     ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
-    ws_token = _make_hs256_ws_token(JWT_SECRET_KEY)
+    expected_accept = compute_ws_accept_key(ws_key)
+    ws_token, expected_tenant_id = _make_hs256_ws_token(JWT_SECRET_KEY)
     raw_req = (
         f"GET /ws?token={ws_token}&channels=kds,tables HTTP/1.1\r\n"
         f"Host: {HOST}\r\n"
@@ -143,15 +237,66 @@ def check_wss_upgrade() -> None:
         f"Sec-WebSocket-Version: 13\r\n\r\n"
     ).encode("ascii")
 
-    with socket.create_connection((HOST, HTTPS_PORT), timeout=5) as sock:
+    with socket.create_connection((HOST, HTTPS_PORT), timeout=10) as sock:
         with ctx.wrap_socket(sock, server_hostname=HOST) as tls_sock:
+            tls_sock.settimeout(10.0)
             tls_sock.sendall(raw_req)
-            header_chunk = tls_sock.recv(4096).decode("utf-8", errors="replace")
-            status_line = header_chunk.splitlines()[0] if header_chunk else ""
+
+            raw_buf = bytearray()
+            while b"\r\n\r\n" not in raw_buf:
+                chunk = tls_sock.recv(4096)
+                if not chunk:
+                    raise AssertionError("WSS handshake closed before HTTP headers completed.")
+                raw_buf.extend(chunk)
+
+            header_bytes, remainder = bytes(raw_buf).split(b"\r\n\r\n", 1)
+            header_lines = header_bytes.decode("utf-8", errors="replace").split("\r\n")
+            status_line = header_lines[0] if header_lines else ""
             assert "101" in status_line, (
                 f"Expected HTTP 101 Switching Protocols, got: {status_line!r}"
             )
+            headers = {
+                k.strip().lower(): v.strip()
+                for line in header_lines[1:]
+                if ":" in line
+                for k, v in [line.split(":", 1)]
+            }
+            assert headers.get("sec-websocket-accept") == expected_accept, (
+                f"Sec-WebSocket-Accept mismatch: got {headers.get('sec-websocket-accept')!r}"
+            )
             print(f"[PASS] {tls_sock.version()} WSS /ws upgrade succeeded ({status_line})")
+
+            pending = bytearray(remainder)
+            opcode, hello_payload = _recv_ws_frame(tls_sock, pending)
+            assert opcode == 0x1, f"Expected text frame (0x1), got opcode={opcode}"
+            hello = json.loads(hello_payload.decode("utf-8"))
+            assert hello.get("type") == "connected", f"Unexpected hello frame: {hello!r}"
+            assert hello.get("tenant_id") == expected_tenant_id
+            assert hello.get("channels") == ["kds", "tables"]
+            print(f"[PASS] WSS /ws initial connected frame received ({hello['channels']})")
+
+            # Exchange multiple ping/pong frames separated by an idle pause (Day 09 keepalive check)
+            for attempt in range(1, 3):
+                if attempt > 1:
+                    time.sleep(1.0)
+                started = time.perf_counter()
+                ping_frame = encode_client_ws_frame(b'{"type":"ping"}', opcode=0x1)
+                tls_sock.sendall(ping_frame)
+                pong_opcode, pong_payload = _recv_ws_frame(tls_sock, pending)
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                assert pong_opcode == 0x1, f"Expected pong text frame, got opcode={pong_opcode}"
+                pong = json.loads(pong_payload.decode("utf-8"))
+                assert pong.get("type") == "pong", f"Unexpected pong payload: {pong!r}"
+                assert str(pong.get("timestamp", "")).endswith("Z")
+                assert elapsed_ms < 1000.0, (
+                    f"WSS ping/pong latency exceeded 1s NFR-1 budget: {elapsed_ms:.1f}ms"
+                )
+                print(
+                    f"[PASS] WSS /ws keepalive ping/pong #{attempt} passed in {elapsed_ms:.1f} ms"
+                )
+
+            # Send clean RFC 6455 close frame (1000 Normal Closure)
+            tls_sock.sendall(encode_client_ws_frame(struct.pack("!H", 1000), opcode=0x8))
 
 
 def main() -> int:
@@ -159,8 +304,8 @@ def main() -> int:
     check_tls12_rejected()
     _check_json_routes(EXPECTED_HEALTH_ROUTES, label="healthz")
     _check_json_routes(EXPECTED_READY_ROUTES, label="readyz")
-    check_wss_upgrade()
-    print("\nAll Day 04 Nginx TLS 1.3 + backend /healthz, /readyz & WSS /ws checks passed.")
+    check_wss_upgrade_and_frames()
+    print("\nAll Day 09 Nginx TLS 1.3 + backend /healthz, /readyz & WSS frame checks passed.")
     return 0
 
 
