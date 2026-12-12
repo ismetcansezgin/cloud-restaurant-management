@@ -2,7 +2,7 @@
 set -eu
 
 # =============================================================================
-# Shared Service Runner Template (Day 03)
+# Shared Service Runner Template (Day 03–10)
 #
 # Modes:
 #   SERVICE_MODE=http   (default) -> launches FastAPI app via uvicorn
@@ -24,8 +24,27 @@ if [ "${MODE}" = "worker" ]; then
         echo "[run-service] ERROR: WORKER_MODULE must be set when SERVICE_MODE=worker" >&2
         exit 1
     fi
-    echo "[run-service] Starting worker module '${WORKER_MODULE}' (env=${ENV_NAME})..."
-    exec python -m "${WORKER_MODULE}"
+
+    RESOLVED_MODULE=""
+    for candidate in "${WORKER_MODULE}" "app.worker" "app.main"; do
+        if python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)" "${candidate}" 2>/dev/null; then
+            RESOLVED_MODULE="${candidate}"
+            break
+        fi
+    done
+
+    if [ -n "${RESOLVED_MODULE}" ]; then
+        echo "[run-service] Starting worker module '${RESOLVED_MODULE}' (env=${ENV_NAME})..."
+        exec python -m "${RESOLVED_MODULE}"
+    fi
+
+    if [ "${WORKER_WAIT_IF_MISSING:-false}" = "true" ]; then
+        echo "[run-service] Worker module '${WORKER_MODULE}' not implemented yet; entering standby mode (SIGTERM-safe)."
+        exec python -c "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); signal.signal(signal.SIGINT, lambda *_: sys.exit(0)); [time.sleep(30) for _ in iter(int, 1)]"
+    fi
+
+    echo "[run-service] ERROR: Worker module '${WORKER_MODULE}' not found on PYTHONPATH=${PYTHONPATH:-}" >&2
+    exit 1
 fi
 
 MODULE="${SERVICE_MODULE:-app.main:app}"

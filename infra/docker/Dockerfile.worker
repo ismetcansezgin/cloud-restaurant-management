@@ -1,0 +1,27 @@
+# =============================================================================
+# Background Worker Dockerfile (Day 10 — stock-worker)
+# Build from repository root:
+#   docker build -f infra/docker/Dockerfile.worker -t restaurant-stock-worker:dev .
+# =============================================================================
+
+ARG BASE_IMAGE=restaurant-saas-base:dev
+FROM ${BASE_IMAGE}
+
+ARG SERVICE_DIR=stock-worker
+ENV SERVICE_MODE="worker" \
+    WORKER_MODULE="worker" \
+    PYTHONPATH="/app/services:/app/services/${SERVICE_DIR}"
+
+USER root
+COPY infra/docker/run-service.sh /usr/local/bin/run-service.sh
+COPY infra/docker/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
+COPY services/shared /app/services/shared
+COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
+RUN chmod +x /usr/local/bin/run-service.sh /usr/local/bin/worker_healthcheck.py \
+    && chown -R appuser:appgroup /app/services
+USER appuser
+
+WORKDIR /app/services/${SERVICE_DIR}
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD python /usr/local/bin/worker_healthcheck.py || exit 1
