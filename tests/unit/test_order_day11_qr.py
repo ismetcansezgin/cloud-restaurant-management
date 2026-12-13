@@ -718,16 +718,18 @@ async def test_qr_order_rate_limit_scoped_per_ip_and_table() -> None:
     )
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        for _ in range(2):
+        spoofed_hops = ["10.0.0.1, 203.0.113.10", "10.0.0.2, 203.0.113.10"]
+        for xff in spoofed_hops:
             res = await client.post(
                 f"/api/v1/qr/{t1_token}/orders",
                 headers={
                     "Idempotency-Key": str(uuid4()),
-                    "X-Forwarded-For": "203.0.113.10, 10.0.0.1",
+                    "X-Forwarded-For": xff,
                 },
                 json={"items": [{"menu_item_id": str(kebap.id), "quantity": 1}]},
             )
             assert res.status_code == 201
+            assert res.headers["X-RateLimit-Limit"] == "2"
 
         blocked = await client.post(
             f"/api/v1/qr/{t1_token}/orders",
@@ -739,6 +741,7 @@ async def test_qr_order_rate_limit_scoped_per_ip_and_table() -> None:
         )
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) == 45
+        assert blocked.headers["X-RateLimit-Limit"] == "2"
 
         # Different IP for same table succeeds
         other_ip_res = await client.post(

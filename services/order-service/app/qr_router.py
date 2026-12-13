@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from shared.db import _resolve_session_factory, set_tenant_context
 from shared.models import MenuItem, Order, OrderSource, OrderStatus, RestaurantTable, Tenant
+from shared.qr_protection import QR_INVALID_TOKEN_DETAIL
 from shared.redis_client import get_cached_menu, set_cached_menu
 from shared.security import QRTokenPayload, TokenError, decode_qr_token
 
@@ -33,12 +34,7 @@ from .schemas import (
 
 router = APIRouter(prefix="/api/v1/qr", tags=["qr"])
 
-INVALID_QR_TOKEN_DETAIL = (
-    "This table QR code is invalid or has expired. Please ask your waiter for assistance."
-)
-QR_RATE_LIMIT_DETAIL = (
-    "Too many order requests from this device. Please wait a moment before ordering again."
-)
+INVALID_QR_TOKEN_DETAIL = QR_INVALID_TOKEN_DETAIL
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,58 +47,6 @@ class _QrTableContext:
 
 def _get_order_settings(request: Request) -> OrderServiceSettings:
     return getattr(request.app.state, "settings", None) or OrderServiceSettings()
-
-
-def _resolve_client_ip(request: Request) -> str:
-    forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
-    if forwarded_for:
-        first_hop = forwarded_for.split(",", maxsplit=1)[0].strip()
-        if first_hop:
-            return first_hop
-    real_ip = request.headers.get("X-Real-IP", "").strip()
-    if real_ip:
-        return real_ip
-    if request.client is not None and request.client.host:
-        return request.client.host
-    return "unknown"
-
-
-def _qr_order_rate_limit_key(client_ip: str, tenant_id: UUID, table_id: UUID) -> str:
-    return f"qr_order_rl:{client_ip}:{tenant_id}:{table_id}"
-
-
-async def _enforce_qr_order_rate_limit(
-    request: Request,
-    *,
-    settings: OrderServiceSettings,
-    tenant_id: UUID,
-    table_id: UUID,
-) -> JSONResponse | None:
-    redis_client = getattr(request.app.state, "redis", None)
-    if redis_client is None or not hasattr(redis_client, "incr"):
-        return None
-
-    client_ip = _resolve_client_ip(request)
-    rate_key = _qr_order_rate_limit_key(client_ip, tenant_id, table_id)
-    window_seconds = settings.qr_order_rate_limit_window_seconds
-    attempts = int(await redis_client.incr(rate_key))
-    if attempts == 1 and hasattr(redis_client, "expire"):
-        await redis_client.expire(rate_key, window_seconds)
-
-    if attempts > settings.qr_order_rate_limit_max_requests:
-        retry_after = window_seconds
-        if hasattr(redis_client, "ttl"):
-            remaining_ttl = int(await redis_client.ttl(rate_key))
-            if remaining_ttl > 0:
-                retry_after = remaining_ttl
-            elif remaining_ttl == -1 and hasattr(redis_client, "expire"):
-                await redis_client.expire(rate_key, window_seconds)
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"detail": QR_RATE_LIMIT_DETAIL},
-            headers={"Retry-After": str(retry_after)},
-        )
-    return None
 
 
 def verify_qr_token_signature(token: str, request: Request) -> QRTokenPayload:
@@ -164,7 +108,11 @@ async def resolve_qr_context(
             )
         )
     ).scalar_one_or_none()
-    if table is None or table.qr_version != qr_payload.qr_version:
+    if (
+        table is None
+        or table.qr_version != qr_payload.qr_version
+        or table.table_number != qr_payload.table_number
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=INVALID_QR_TOKEN_DETAIL,
@@ -259,15 +207,6 @@ async def place_qr_order(
     session: Annotated[AsyncSession, Depends(get_qr_tenant_db_session)],
 ) -> OrderOut | JSONResponse:
     """Submit a customer QR order with rate limiting, idempotency, and atomic stock guard."""
-    rate_limit_response = await _enforce_qr_order_rate_limit(
-        request,
-        settings=context.settings,
-        tenant_id=context.tenant.id,
-        table_id=context.table.id,
-    )
-    if rate_limit_response is not None:
-        return rate_limit_response
-
     currency = context.tenant.currency or context.settings.default_currency
     return await create_tenant_order(
         session=session,
