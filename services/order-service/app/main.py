@@ -19,6 +19,7 @@ from shared.redis_client import close_redis, create_redis_client, ping_redis
 from .config import OrderServiceSettings
 from .idempotency import IdempotencyKeyMiddleware
 from .kds_router import router as kds_router
+from .qr_router import router as qr_router
 from .router import SoldOutError
 from .router import router as order_router
 
@@ -105,6 +106,7 @@ def create_app(
 
     application.include_router(order_router)
     application.include_router(kds_router)
+    application.include_router(qr_router)
 
     @application.get("/api/v1/orders/healthz")
     async def healthz() -> dict[str, str]:

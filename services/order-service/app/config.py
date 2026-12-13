@@ -12,3 +12,4 @@ class OrderServiceSettings(BaseServiceSettings):
 
     order_service_port: int = Field(default=8003, ge=1, le=65535)
     idempotency_ttl_hours: int = Field(default=24, ge=1)
+    menu_cache_ttl_seconds: int = Field(default=300, ge=1)
