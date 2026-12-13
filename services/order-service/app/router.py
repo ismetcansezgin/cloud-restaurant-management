@@ -330,6 +330,10 @@ async def create_tenant_order(
         },
     )
     await session.flush()
+    # Commit before emitting Redis events/queue jobs or returning 201 so workers
+    # and subsequent HTTP reads observe the persisted order and audit rows.
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:

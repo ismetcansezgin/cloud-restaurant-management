@@ -267,7 +267,7 @@ async def test_qr_menu_order_poll_and_rls_isolation_live_postgres(
             )
         ).scalar_one()
         assert audit.user_id is None
-        assert audit.metadata_json["source"] == "qr"
+        assert audit.metadata_["source"] == "qr"
 
     assert len(fake_redis.queues[STOCK_DEDUCTION_QUEUE]) == 1
     events = [(ch, json.loads(raw)["event"]) for ch, raw in fake_redis.published]
