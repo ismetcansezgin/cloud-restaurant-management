@@ -1,15 +1,26 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
+import { QrMobileMenuLayout } from "@/components/qr";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
-import { Badge, EmptyState } from "@/components/ui";
+import { Badge, EmptyState, useToast } from "@/components/ui";
 import { TablePlanGrid } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { ENV } from "@/lib/env";
 import {
+  PREVIEW_QR_MENU,
+  QR_ORDER_CONFIRMED_MESSAGE,
+  addItemToQrCart,
+  buildQrOrderPayload,
+  removeQrCartItem,
+  updateQrCartItemNotes,
+  updateQrCartItemQuantity,
+  type QrCartItem,
+} from "@/lib/qrCart";
+import {
   PREVIEW_TABLES,
   type TablePlanItem,
 } from "@/lib/tablePlan";
-import type { TableStatus } from "@/types/api";
+import type { QrMenuItemDto, TableStatus } from "@/types/api";
 
 interface PortalShellCardProps {
   title: string;
@@ -173,21 +184,68 @@ export function KdsView() {
 
 export function QrOrderView() {
   const { token } = useParams<{ token: string }>();
+  const { showToast } = useToast();
+
+  const [cart, setCart] = useState<QrCartItem[]>([]);
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
+    null,
+  );
+
+  const handleAddItem = (item: QrMenuItemDto) => {
+    const result = addItemToQrCart(cart, item);
+    setCart(result.items);
+    if (result.error) {
+      showToast({
+        title: result.error,
+        description: `${item.name} cannot be ordered right now.`,
+        variant: "warning",
+      });
+    }
+  };
+
+  const handleUpdateQuantity = (menuItemId: string, nextQuantity: number) => {
+    setCart((prev) => updateQrCartItemQuantity(prev, menuItemId, nextQuantity));
+  };
+
+  const handleUpdateNotes = (menuItemId: string, notes: string) => {
+    setCart((prev) => updateQrCartItemNotes(prev, menuItemId, notes));
+  };
+
+  const handleRemoveItem = (menuItemId: string) => {
+    setCart((prev) => removeQrCartItem(prev, menuItemId));
+  };
+
+  const handleClearCart = () => {
+    setCart([]);
+  };
+
+  const handleConfirmOrder = () => {
+    const payload = buildQrOrderPayload(cart);
+    if (payload.items.length === 0) return;
+
+    setCart([]);
+    setConfirmationMessage(QR_ORDER_CONFIRMED_MESSAGE);
+    showToast({
+      title: QR_ORDER_CONFIRMED_MESSAGE,
+      description: `${payload.items.length} dish line(s) queued for ${PREVIEW_QR_MENU.table_name}.`,
+      variant: "success",
+    });
+  };
 
   return (
-    <PortalShellCard
-      title="Customer QR Self-Ordering"
-      route="/qr/:token"
-      roles="Anonymous Customer (Signed Table QR)"
-      requirements="US-3, FR-4, NFR-12"
-      description="Zero-login mobile-first ordering menu scoped to signed table token."
-      showSession={false}
-    >
-      <div className="rounded-lg border border-dashed border-line-subtle bg-surface-muted p-4 text-sm text-ink-secondary">
-        Active table token param:{" "}
-        <code className="font-mono text-ink-primary">{token ?? "none"}</code>
-      </div>
-    </PortalShellCard>
+    <QrMobileMenuLayout
+      menu={PREVIEW_QR_MENU}
+      cart={cart}
+      tokenLabel={token ?? "demo-token"}
+      confirmationMessage={confirmationMessage}
+      onDismissConfirmation={() => setConfirmationMessage(null)}
+      onAddItem={handleAddItem}
+      onUpdateQuantity={handleUpdateQuantity}
+      onUpdateNotes={handleUpdateNotes}
+      onRemoveItem={handleRemoveItem}
+      onClearCart={handleClearCart}
+      onConfirmOrder={handleConfirmOrder}
+    />
   );
 }
 
