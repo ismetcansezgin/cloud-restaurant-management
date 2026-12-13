@@ -248,6 +248,33 @@ services:
       - restaurant_net
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # Background Workers (Day 10 — Async Stock Ledger & Cache Invalidation)
+  # ---------------------------------------------------------------------------
+  stock-worker:
+    <<: *backend-service
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+      additional_contexts:
+        - "restaurant-saas-base:dev=service:python-base"
+    image: restaurant-stock-worker:dev
+    container_name: restaurant-stock-worker
+    environment:
+      <<: *backend-env
+      SERVICE_MODE: worker
+      WORKER_MODULE: ${STOCK_WORKER_MODULE:-worker}
+      WORKER_WAIT_IF_MISSING: ${STOCK_WORKER_WAIT_IF_MISSING:-true}
+      STOCK_WORKER_POLL_SECONDS: ${STOCK_WORKER_POLL_SECONDS:-5}
+      STOCK_WORKER_MAX_RETRIES: ${STOCK_WORKER_MAX_RETRIES:-3}
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "/usr/local/bin/worker_healthcheck.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   postgres_data:
   redis_data:
