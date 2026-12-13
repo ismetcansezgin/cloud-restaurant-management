@@ -15,6 +15,7 @@ from shared.audit import configure_json_logging
 from shared.db import check_database_health, create_db_engine, create_session_factory
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
+from .audit_router import router as audit_router
 from .config import MenuStockServiceSettings
 from .router import router as menu_router
 from .tables_router import router as tables_router
@@ -84,6 +85,7 @@ def create_app(
 
     application.include_router(menu_router)
     application.include_router(tables_router)
+    application.include_router(audit_router)
 
     @application.get("/api/v1/menu/healthz")
     async def healthz() -> dict[str, str]:

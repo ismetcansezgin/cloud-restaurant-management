@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -171,3 +173,30 @@ class TableQrTokenResponse(BaseModel):
     qr_token: str
     qr_path: str
     expires_at: datetime
+
+
+class AuditLogExportFormat(StrEnum):
+    """Supported output formats for GET /api/v1/audit-logs (docs/api-contract.md §4.4)."""
+
+    JSON = "json"
+    CSV = "csv"
+
+
+class AuditLogEntryOut(BaseModel):
+    """Single audit log entry matching docs/api-contract.md §4.4 and frontend/src/types/api.ts."""
+
+    id: UUID
+    tenant_id: UUID
+    user_id: UUID | None
+    action: str
+    entity_type: str
+    entity_id: UUID
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+class AuditLogListResponse(BaseModel):
+    """Paginated audit log list response envelope."""
+
+    total: int
+    items: list[AuditLogEntryOut]
