@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from shared.audit import configure_json_logging
 from shared.db import check_database_health, create_db_engine, create_session_factory
+from shared.qr_protection import QRRateLimitMiddleware
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import OrderServiceSettings
@@ -76,9 +77,10 @@ def create_app(
     if db_session_factory is not None:
         application.state.db_session_factory = db_session_factory
 
-    # Register IdempotencyKeyMiddleware before CORSMiddleware (LIFO execution order)
-    # so CORS headers also wrap 400 Idempotency-Key rejection responses.
+    # Register IdempotencyKeyMiddleware and QRRateLimitMiddleware before CORSMiddleware
+    # (LIFO execution order) so CORS headers wrap 429/401/400 middleware responses.
     application.add_middleware(IdempotencyKeyMiddleware)
+    application.add_middleware(QRRateLimitMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
