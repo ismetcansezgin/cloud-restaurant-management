@@ -992,7 +992,20 @@ async def test_order_creation_delivers_live_ws_events_under_1s_only_to_origin_te
                 assert table_events[0]["tenant_id"] == tenant_a_id
                 assert table_events[0]["table_id"] == table_id
                 assert table_events[0]["status"] == "awaiting_order"
-                await _assert_ws_receives_no_events(ws_a_waiter, silence_window=0.2)
+                # Live stock-worker may emit `stock_updated` on tenant:{A}:tables;
+                # `new_order` or cross-tenant events must never arrive for `waiter`.
+                extra_waiter_events = await _collect_ws_events(
+                    ws_a_waiter,
+                    expected_count=2,
+                    wait_seconds=0.25,
+                )
+                assert all(
+                    ev.get("tenant_id") == tenant_a_id and ev.get("event") == "stock_updated"
+                    for ev in extra_waiter_events
+                ), (
+                    "Unexpected extra waiter event (must never include new_order): "
+                    f"{extra_waiter_events}"
+                )
 
                 await asyncio.gather(
                     _assert_ws_receives_no_events(ws_b_mgr),

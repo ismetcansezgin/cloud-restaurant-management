@@ -347,3 +347,18 @@ def test_stock_worker_dockerfile_contract() -> None:
     assert 'WORKER_MODULE="worker"' in dockerfile_text
     assert "USER appuser" in dockerfile_text
     assert "HEALTHCHECK" in dockerfile_text
+
+
+def test_stock_worker_settings_honor_compose_env_overrides() -> None:
+    worker_mod = _load_worker_module()
+
+    defaults = worker_mod.StockWorkerSettings()
+    assert defaults.effective_block_seconds == 5
+    assert defaults.effective_retry_backoff == (1.0, 4.0, 16.0)
+
+    overridden = worker_mod.StockWorkerSettings(
+        stock_worker_poll_seconds=7,
+        stock_worker_max_retries=2,
+    )
+    assert overridden.effective_block_seconds == 7
+    assert overridden.effective_retry_backoff == (1.0, 4.0)

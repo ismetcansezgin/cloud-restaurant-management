@@ -76,7 +76,21 @@ class StockWorkerSettings(BaseServiceSettings):
     """Environment-backed configuration for the stock-worker daemon."""
 
     worker_block_seconds: int = Field(default=5, ge=1)
+    stock_worker_poll_seconds: int | None = Field(default=None, ge=1)
+    stock_worker_max_retries: int = Field(default=3, ge=0)
     worker_heartbeat_path: str = "/tmp/stock-worker-heartbeat"
+
+    @property
+    def effective_block_seconds(self) -> int:
+        """Resolve BRPOP timeout honoring `STOCK_WORKER_POLL_SECONDS` when set."""
+        if self.stock_worker_poll_seconds is not None:
+            return self.stock_worker_poll_seconds
+        return self.worker_block_seconds
+
+    @property
+    def effective_retry_backoff(self) -> tuple[float, ...]:
+        """Compute exponential backoff schedule (1s, 4s, 16s, ...) for max retries."""
+        return tuple(float(4**idx) for idx in range(self.stock_worker_max_retries))
 
 
 class StockDeductionItem(BaseModel):
@@ -358,7 +372,8 @@ async def run_worker_forever(settings: StockWorkerSettings | None = None) -> Non
     worker = StockWorker(
         session_factory,
         redis_client,
-        block_seconds=cfg.worker_block_seconds,
+        block_seconds=cfg.effective_block_seconds,
+        retry_backoff=cfg.effective_retry_backoff,
         heartbeat_path=cfg.worker_heartbeat_path,
         logger=logger,
     )
