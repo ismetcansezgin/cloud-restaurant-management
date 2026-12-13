@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -48,7 +49,7 @@ from .idempotency import (
     parse_idempotency_key,
     save_idempotency_record,
 )
-from .schemas import OrderCreate, OrderItemOut, OrderOut, format_money
+from .schemas import OrderCreate, OrderItemIn, OrderItemOut, OrderOut, format_money
 
 router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
 
@@ -102,28 +103,33 @@ def _resolve_idempotency_key(request: Request) -> str:
         ) from exc
 
 
-@router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
-async def create_order(
-    body: OrderCreate,
+async def create_tenant_order(
+    *,
+    session: AsyncSession,
     request: Request,
-    current_user: Annotated[CurrentUser, Depends(require_waiter_or_manager)],
-    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+    settings: OrderServiceSettings,
+    tenant_id: UUID,
+    table_id: UUID,
+    items: Sequence[OrderItemIn],
+    source: OrderSource,
+    created_by_user_id: UUID | None,
+    response_message: str,
+    idempotency_endpoint: str,
+    table: RestaurantTable | None = None,
+    currency: str | None = None,
 ) -> OrderOut | JSONResponse:
-    """Validate Waiter/Manager order payload and persist with NFR-8 idempotency replay."""
-    settings: OrderServiceSettings = (
-        getattr(request.app.state, "settings", None) or OrderServiceSettings()
-    )
+    """Persist an order with NFR-8 idempotency, atomic stock reservation, audit, and events."""
     idempotency_key = _resolve_idempotency_key(request)
     request_hash = canonical_order_request_hash(
-        endpoint="/api/v1/orders",
-        table_id=body.table_id,
-        items=body.items,
+        endpoint=idempotency_endpoint,
+        table_id=table_id,
+        items=items,
     )
 
-    await acquire_idempotency_lock(session, current_user.tenant_id, idempotency_key)
+    await acquire_idempotency_lock(session, tenant_id, idempotency_key)
     existing_record = await get_idempotency_record(
         session,
-        current_user.tenant_id,
+        tenant_id,
         idempotency_key,
     )
     decision = evaluate_existing_record(existing_record, request_hash)
@@ -138,22 +144,24 @@ async def create_order(
             detail=PAYLOAD_CONFLICT_DETAIL,
         )
 
-    table = (
-        await session.execute(
-            select(RestaurantTable).where(
-                RestaurantTable.id == body.table_id,
-                RestaurantTable.tenant_id == current_user.tenant_id,
+    resolved_table = table
+    if resolved_table is None:
+        resolved_table = (
+            await session.execute(
+                select(RestaurantTable).where(
+                    RestaurantTable.id == table_id,
+                    RestaurantTable.tenant_id == tenant_id,
+                )
             )
-        )
-    ).scalar_one_or_none()
-    if table is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Table not found.",
-        )
+        ).scalar_one_or_none()
+        if resolved_table is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Table not found.",
+            )
 
     total_qty_by_item: dict[UUID, int] = defaultdict(int)
-    for item_in in body.items:
+    for item_in in items:
         total_qty_by_item[item_in.menu_item_id] += item_in.quantity
 
     now = datetime.now(UTC)
@@ -166,7 +174,7 @@ async def create_order(
             _RESERVE_STOCK_SQL,
             {
                 "item_id": item_id,
-                "tenant_id": current_user.tenant_id,
+                "tenant_id": tenant_id,
                 "qty": total_qty,
                 "now": now,
             },
@@ -177,7 +185,7 @@ async def create_order(
                 await session.execute(
                     select(MenuItem.id).where(
                         MenuItem.id == item_id,
-                        MenuItem.tenant_id == current_user.tenant_id,
+                        MenuItem.tenant_id == tenant_id,
                     )
                 )
             ).scalar_one_or_none()
@@ -204,11 +212,12 @@ async def create_order(
             }
         )
 
-    currency = (
-        await session.execute(
-            select(Tenant.currency).where(Tenant.id == current_user.tenant_id)
-        )
-    ).scalar_one_or_none() or settings.default_currency
+    resolved_currency = currency
+    if resolved_currency is None:
+        db_currency = (
+            await session.execute(select(Tenant.currency).where(Tenant.id == tenant_id))
+        ).scalar_one_or_none()
+        resolved_currency = str(db_currency) if db_currency else settings.default_currency
 
     order_id = uuid4()
     subtotal = Decimal("0.00")
@@ -216,7 +225,7 @@ async def create_order(
     order_item_models: list[OrderItem] = []
     kds_items: list[dict[str, Any]] = []
 
-    for item_in in body.items:
+    for item_in in items:
         reserved_item = reserved_by_id[item_in.menu_item_id]
         unit_price = reserved_item.price.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
         line_total = (unit_price * item_in.quantity).quantize(
@@ -228,7 +237,7 @@ async def create_order(
         order_item_models.append(
             OrderItem(
                 id=uuid4(),
-                tenant_id=current_user.tenant_id,
+                tenant_id=tenant_id,
                 order_id=order_id,
                 menu_item_id=reserved_item.id,
                 item_name=reserved_item.name,
@@ -258,15 +267,15 @@ async def create_order(
             }
         )
 
-    table.status = TableStatus.AWAITING_ORDER.value
-    table.updated_at = now
+    resolved_table.status = TableStatus.AWAITING_ORDER.value
+    resolved_table.updated_at = now
 
     order = Order(
         id=order_id,
-        tenant_id=current_user.tenant_id,
-        table_id=table.id,
-        created_by_user_id=current_user.id,
-        source=OrderSource.WAITER.value,
+        tenant_id=tenant_id,
+        table_id=resolved_table.id,
+        created_by_user_id=created_by_user_id,
+        source=source.value,
         status=OrderStatus.PENDING.value,
         subtotal=subtotal,
         created_at=now,
@@ -280,24 +289,24 @@ async def create_order(
 
     order_out = OrderOut(
         order_id=order_id,
-        tenant_id=current_user.tenant_id,
-        table_id=table.id,
-        table_number=table.table_number,
-        table_name=table.name,
-        source=OrderSource.WAITER,
+        tenant_id=tenant_id,
+        table_id=resolved_table.id,
+        table_number=resolved_table.table_number,
+        table_name=resolved_table.name,
+        source=source,
         status=OrderStatus.PENDING,
         items=order_items_out,
         subtotal=format_money(subtotal),
-        currency=str(currency),
-        message="Order sent to kitchen",
+        currency=str(resolved_currency),
+        message=response_message,
         created_at=now,
     )
 
     await save_idempotency_record(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=tenant_id,
         key=idempotency_key,
-        endpoint="/api/v1/orders",
+        endpoint=idempotency_endpoint,
         request_hash=request_hash,
         response_status=status.HTTP_201_CREATED,
         response_body=order_out.model_dump(mode="json"),
@@ -307,15 +316,15 @@ async def create_order(
 
     await write_audit_log(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=tenant_id,
         action=AuditAction.ORDER_CREATED,
         entity_type="order",
         entity_id=order_id,
-        user_id=current_user.id,
+        user_id=created_by_user_id,
         metadata={
-            "table_id": str(table.id),
-            "table_number": table.table_number,
-            "source": OrderSource.WAITER.value,
+            "table_id": str(resolved_table.id),
+            "table_number": resolved_table.table_number,
+            "source": source.value,
             "item_count": len(order_item_models),
             "subtotal": format_money(subtotal),
         },
@@ -327,15 +336,15 @@ async def create_order(
         timestamp_z = _format_utc_z(now)
         await publish_event(
             redis_client,
-            kds_channel(current_user.tenant_id),
+            kds_channel(tenant_id),
             {
                 "event": "new_order",
-                "tenant_id": str(current_user.tenant_id),
+                "tenant_id": str(tenant_id),
                 "order_id": str(order_id),
-                "table_id": str(table.id),
-                "table_number": table.table_number,
-                "table_name": table.name,
-                "source": OrderSource.WAITER.value,
+                "table_id": str(resolved_table.id),
+                "table_number": resolved_table.table_number,
+                "table_name": resolved_table.name,
+                "source": source.value,
                 "status": OrderStatus.PENDING.value,
                 "items": kds_items,
                 "created_at": timestamp_z,
@@ -343,12 +352,12 @@ async def create_order(
         )
         await publish_event(
             redis_client,
-            tables_channel(current_user.tenant_id),
+            tables_channel(tenant_id),
             {
                 "event": "table_status_changed",
-                "tenant_id": str(current_user.tenant_id),
-                "table_id": str(table.id),
-                "table_number": table.table_number,
+                "tenant_id": str(tenant_id),
+                "table_id": str(resolved_table.id),
+                "table_number": resolved_table.table_number,
                 "status": TableStatus.AWAITING_ORDER.value,
                 "timestamp": timestamp_z,
             },
@@ -357,13 +366,38 @@ async def create_order(
             redis_client,
             {
                 "job_id": str(uuid4()),
-                "tenant_id": str(current_user.tenant_id),
+                "tenant_id": str(tenant_id),
                 "order_id": str(order_id),
                 "items": stock_job_items,
                 "created_at": timestamp_z,
                 "attempt": 1,
             },
         )
-        await invalidate_menu_cache(redis_client, current_user.tenant_id)
+        await invalidate_menu_cache(redis_client, tenant_id)
 
     return order_out
+
+
+@router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+async def create_order(
+    body: OrderCreate,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(require_waiter_or_manager)],
+    session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
+) -> OrderOut | JSONResponse:
+    """Validate Waiter/Manager order payload and persist with NFR-8 idempotency replay."""
+    settings: OrderServiceSettings = (
+        getattr(request.app.state, "settings", None) or OrderServiceSettings()
+    )
+    return await create_tenant_order(
+        session=session,
+        request=request,
+        settings=settings,
+        tenant_id=current_user.tenant_id,
+        table_id=body.table_id,
+        items=body.items,
+        source=OrderSource.WAITER,
+        created_by_user_id=current_user.id,
+        response_message="Order sent to kitchen",
+        idempotency_endpoint="/api/v1/orders",
+    )

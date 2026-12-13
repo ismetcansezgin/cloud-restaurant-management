@@ -124,6 +124,37 @@ class OrderCancelRequest(BaseModel):
         return normalized
 
 
+class QrMenuItemOut(BaseModel):
+    """Customer-safe menu item projection excluding internal stock quantities (§5.5)."""
+
+    id: UUID
+    name: str
+    category: str
+    description: str | None = None
+    price: str
+    is_sold_out: bool
+
+
+class QrMenuResponse(BaseModel):
+    """Customer QR menu payload matching docs/api-contract.md §5.5."""
+
+    tenant_name: str
+    table_id: UUID
+    table_number: int
+    table_name: str
+    currency: str
+    items: list[QrMenuItemOut]
+
+
+class QrOrderStatusOut(BaseModel):
+    """Lightweight customer order status poll response matching §5.5."""
+
+    order_id: UUID
+    status: OrderStatus
+    items: list[OrderItemOut]
+    updated_at: datetime
+
+
 class SoldOutErrorDetail(BaseModel):
     """Deterministic 400 error body when an ordered item lacks sufficient stock (§5.3)."""
 
