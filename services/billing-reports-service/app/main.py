@@ -16,6 +16,7 @@ from shared.db import check_database_health, create_db_engine, create_session_fa
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .config import BillingReportsServiceSettings
+from .reports_router import reports_router
 from .router import router as bills_router
 
 SERVICE_NAME = "billing-reports-service"
@@ -89,8 +90,6 @@ def create_app(
         allow_headers=["*"],
     )
 
-    application.include_router(bills_router)
-
     @application.get("/api/v1/bills/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "service": SERVICE_NAME}
@@ -115,6 +114,9 @@ def create_app(
             status_code=503,
             content={"status": "not_ready", "service": SERVICE_NAME, "checks": checks},
         )
+
+    application.include_router(bills_router)
+    application.include_router(reports_router)
 
     return application
 
