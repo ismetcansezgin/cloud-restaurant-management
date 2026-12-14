@@ -1,11 +1,24 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
 import { QrMobileMenuLayout } from "@/components/qr";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
 import { Badge, EmptyState, useToast } from "@/components/ui";
 import { TablePlanGrid } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { ENV } from "@/lib/env";
+import {
+  createKdsAudioAlert,
+  type KdsAudioAlertController,
+  type KdsAudioState,
+} from "@/lib/kdsAudioAlert";
+import {
+  computeKdsSummary,
+  createPreviewKdsOrders,
+  removeKdsOrderById,
+  sortKdsOrdersFifo,
+  upsertNewOrderEventFifo,
+} from "@/lib/kdsTicket";
 import {
   PREVIEW_QR_MENU,
   QR_ORDER_CONFIRMED_MESSAGE,
@@ -20,7 +33,12 @@ import {
   PREVIEW_TABLES,
   type TablePlanItem,
 } from "@/lib/tablePlan";
-import type { QrMenuItemDto, TableStatus } from "@/types/api";
+import type {
+  KdsOrderDto,
+  NewOrderEvent,
+  QrMenuItemDto,
+  TableStatus,
+} from "@/types/api";
 
 interface PortalShellCardProps {
   title: string;
@@ -166,17 +184,240 @@ export function WaiterView() {
 }
 
 export function KdsView() {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+
+  const audioRef = useRef<KdsAudioAlertController | null>(null);
+  if (!audioRef.current) {
+    audioRef.current = createKdsAudioAlert();
+  }
+
+  const [orders, setOrders] = useState<KdsOrderDto[]>(() =>
+    createPreviewKdsOrders(),
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [muted, setMuted] = useState(
+    () => audioRef.current?.isMuted() ?? false,
+  );
+  const [audioState, setAudioState] = useState<KdsAudioState>(
+    () => audioRef.current?.getAudioState() ?? "unsupported",
+  );
+  const [pulsingOrderIds, setPulsingOrderIds] = useState<string[]>([]);
+  const simCounterRef = useRef(0);
+  const pulseTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      for (const timerId of pulseTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      pulseTimersRef.current = [];
+      void audioRef.current?.dispose();
+    };
+  }, []);
+
+  const fifoOrders = useMemo(() => sortKdsOrdersFifo(orders), [orders]);
+  const summary = useMemo(
+    () => computeKdsSummary(fifoOrders, nowMs),
+    [fifoOrders, nowMs],
+  );
+
+  const handleToggleMute = () => {
+    const controller = audioRef.current;
+    if (!controller) return;
+    const nextMuted = controller.toggleMute();
+    setMuted(nextMuted);
+    setAudioState(controller.getAudioState());
+  };
+
+  const handleUnlockAudio = async () => {
+    const controller = audioRef.current;
+    if (!controller) return;
+    const nextState = await controller.unlock();
+    setAudioState(nextState);
+    if (nextState === "unlocked") {
+      await controller.playChime("new_order");
+      showToast({
+        title: "Kitchen sound alerts enabled",
+        description: "New tickets will chime via Web Audio API.",
+        variant: "success",
+      });
+    }
+  };
+
+  const handleTestChime = async () => {
+    const controller = audioRef.current;
+    if (!controller) return;
+    const result = await controller.playChime("new_order");
+    setAudioState(controller.getAudioState());
+    if (result.played) {
+      showToast({
+        title: "Test chime played",
+        variant: "info",
+      });
+    } else if (result.reason === "muted") {
+      showToast({
+        title: "Alerts are currently muted",
+        description: "Click Unmute Alerts to hear kitchen chimes.",
+        variant: "warning",
+      });
+    }
+  };
+
+  const handleSimulateNewOrder = async () => {
+    simCounterRef.current += 1;
+    const seq = simCounterRef.current;
+    const timestamp = new Date().toISOString();
+    const orderId = `00000000-0000-4000-8000-99000000${String(seq).padStart(4, "0")}`;
+    const event: NewOrderEvent = {
+      event: "new_order",
+      tenant_id: user?.tenant_id ?? "00000000-0000-4000-8000-000000000001",
+      order_id: orderId,
+      table_id: `00000000-0000-4000-8000-00000000010${(seq % 9) + 1}`,
+      table_number: (seq % 12) + 1,
+      table_name: `Table ${(seq % 12) + 1}`,
+      source: seq % 2 === 0 ? "waiter" : "qr",
+      status: "pending",
+      items: [
+        {
+          menu_item_id: "00000000-0000-4000-8000-000000000201",
+          name: "Adana Kebap",
+          quantity: 1 + (seq % 3),
+          notes: seq % 2 === 1 ? "Extra spicy" : null,
+        },
+      ],
+      created_at: timestamp,
+    };
+
+    setOrders((prev) => upsertNewOrderEventFifo(prev, event));
+    setNowMs(Date.now());
+    setPulsingOrderIds((prev) => [...prev, orderId]);
+    const timerId = window.setTimeout(() => {
+      setPulsingOrderIds((prev) => prev.filter((id) => id !== orderId));
+    }, 4_000);
+    pulseTimersRef.current.push(timerId);
+
+    const controller = audioRef.current;
+    if (controller) {
+      await controller.playChime("new_order");
+      setAudioState(controller.getAudioState());
+    }
+  };
+
+  const handleStartPreparing = (order: KdsOrderDto) => {
+    setOrders((prev) =>
+      prev.map((item) =>
+        item.order_id === order.order_id
+          ? { ...item, status: "preparing" }
+          : item,
+      ),
+    );
+  };
+
+  const handleMarkReady = (order: KdsOrderDto) => {
+    setOrders((prev) => removeKdsOrderById(prev, order.order_id));
+    setPulsingOrderIds((prev) => prev.filter((id) => id !== order.order_id));
+    showToast({
+      title: `${order.table_name} order marked Ready`,
+      description: "Waiter tablets notified cleanly.",
+      variant: "success",
+    });
+  };
+
+  const handleResetQueue = () => {
+    setOrders(createPreviewKdsOrders());
+    setPulsingOrderIds([]);
+    setNowMs(Date.now());
+  };
+
   return (
     <PortalShellCard
       title="Kitchen Display System (KDS)"
       route="/kds"
       roles="chef, manager"
       requirements="US-2, FR-3, NFR-1"
-      description="Real-time FIFO ticket queue subscribed to WSS /ws channel tenant:{id}:kds."
+      description="FIFO kitchen ticket queue with elapsed timers, source badges, and Web Audio chime alerts."
     >
-      <div className="rounded-lg border border-dashed border-line-subtle bg-surface-muted p-4 text-sm text-ink-secondary">
-        WebSocket endpoint:{" "}
-        <code className="font-mono text-ink-primary">{ENV.wsUrl}</code>
+      <div className="space-y-4">
+        <KdsAudioControls
+          muted={muted}
+          audioState={audioState}
+          onToggleMute={handleToggleMute}
+          onUnlockAudio={() => void handleUnlockAudio()}
+          onTestChime={() => void handleTestChime()}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-muted/50 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="brand" size="sm">
+              Active: {summary.total}
+            </Badge>
+            <Badge variant="neutral" size="sm">
+              Pending: {summary.pending}
+            </Badge>
+            <Badge variant="warning" size="sm">
+              Preparing: {summary.preparing}
+            </Badge>
+            <Badge variant="danger" size="sm">
+              Urgent (&ge;20m): {summary.urgentCount}
+            </Badge>
+            <span className="hidden text-[11px] text-ink-secondary md:inline">
+              WS: <code className="font-mono text-ink-primary">{ENV.wsUrl}</code>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSimulateNewOrder()}
+              className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-brand-contrast hover:opacity-95"
+            >
+              Simulate New Order
+            </button>
+            <button
+              type="button"
+              onClick={handleResetQueue}
+              className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+            >
+              Reset Queue
+            </button>
+          </div>
+        </div>
+
+        {fifoOrders.length === 0 ? (
+          <EmptyState
+            title="All caught up — no active kitchen tickets"
+            description="New Waiter or Customer QR orders appear here automatically in FIFO order."
+            action={
+              <button
+                type="button"
+                onClick={handleResetQueue}
+                className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+              >
+                Load Preview Tickets
+              </button>
+            }
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {fifoOrders.map((order, index) => (
+              <KdsTicketCard
+                key={order.order_id}
+                order={order}
+                queuePosition={index + 1}
+                nowMs={nowMs}
+                isNewPulse={pulsingOrderIds.includes(order.order_id)}
+                onStartPreparing={handleStartPreparing}
+                onMarkReady={handleMarkReady}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </PortalShellCard>
   );
