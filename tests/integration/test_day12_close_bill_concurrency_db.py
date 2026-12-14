@@ -170,8 +170,9 @@ async def test_five_concurrent_cashiers_close_bill_single_winner_live_postgres(
             headers={"Authorization": f"Bearer {mgr_tok}"},
         )
         assert rev_res.status_code == 200
-        assert rev_res.json()["bill_count"] == 1
-        assert rev_res.json()["total_revenue"] == winner_bill["grand_total"]
+        summary = rev_res.json()["summary"]
+        assert summary["closed_bill_count"] == 1
+        assert summary["total_revenue"] == winner_bill["grand_total"]
 
     async with seeded_isolated_db.tenant_session(tenant_id) as verify_session:
         bills = (await verify_session.execute(select(Bill))).scalars().all()
