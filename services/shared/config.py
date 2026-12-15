@@ -40,6 +40,13 @@ class BaseServiceSettings(BaseSettings):
 
     qr_token_secret_key: str = "change_me_generate_32_byte_qr_secret"
     qr_token_expire_days: int = Field(default=365, ge=1)
+    qr_max_token_length: int = Field(default=2048, ge=128)
+    qr_order_rate_limit_max_requests: int = Field(default=10, ge=1)
+    qr_order_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    qr_read_rate_limit_max_requests: int = Field(default=60, ge=1)
+    qr_read_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    qr_invalid_token_rate_limit_max_requests: int = Field(default=20, ge=1)
+    qr_invalid_token_rate_limit_window_seconds: int = Field(default=60, ge=1)
 
     default_tax_rate: Decimal = Decimal("0.10")
     default_currency: str = "TRY"

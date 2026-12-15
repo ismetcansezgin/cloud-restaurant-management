@@ -1,0 +1,99 @@
+import type { AuthUser, UserRole } from "../types/api";
+
+export type AuthStatus = "initializing" | "authenticated" | "unauthenticated";
+
+export interface AuthState {
+  status: AuthStatus;
+  user: AuthUser | null;
+}
+
+export type AuthAction =
+  | { type: "BOOTSTRAP_COMPLETE"; user: AuthUser | null }
+  | { type: "LOGIN_SUCCESS"; user: AuthUser }
+  | { type: "PROFILE_UPDATED"; user: AuthUser }
+  | { type: "LOGOUT" };
+
+export type ProtectedRouteDecision =
+  | { decision: "loading" }
+  | { decision: "redirect_login"; from: string }
+  | { decision: "redirect_home"; target: string; notice: string }
+  | { decision: "allow" };
+
+const ROLE_HOME_MAP: Record<UserRole, string> = {
+  waiter: "/waiter",
+  chef: "/kds",
+  cashier: "/cashier",
+  manager: "/manager",
+};
+
+/**
+ * Derive initial AuthContext state synchronously from persisted storage.
+ */
+export function createInitialAuthState(
+  cachedUser: AuthUser | null,
+  hasAccessToken: boolean,
+): AuthState {
+  if (hasAccessToken) {
+    return { status: "initializing", user: cachedUser };
+  }
+  return { status: "unauthenticated", user: null };
+}
+
+/**
+ * Pure state transition reducer for AuthContext session lifecycle.
+ */
+export function authReducer(
+  _state: AuthState,
+  action: AuthAction,
+): AuthState {
+  switch (action.type) {
+    case "BOOTSTRAP_COMPLETE":
+      return action.user
+        ? { status: "authenticated", user: action.user }
+        : { status: "unauthenticated", user: null };
+    case "LOGIN_SUCCESS":
+    case "PROFILE_UPDATED":
+      return { status: "authenticated", user: action.user };
+    case "LOGOUT":
+      return { status: "unauthenticated", user: null };
+  }
+}
+
+/**
+ * Return true when `user` holds at least one role in `allowedRoles`.
+ */
+export function hasAnyRole(
+  user: AuthUser | null,
+  allowedRoles: readonly UserRole[],
+): boolean {
+  if (!user) return false;
+  return allowedRoles.includes(user.role);
+}
+
+/**
+ * Evaluate route guard outcome from current auth state, allowed roles, and pathname.
+ */
+export function evaluateProtectedRoute(
+  state: AuthState,
+  allowedRoles: readonly UserRole[],
+  pathname: string,
+): ProtectedRouteDecision {
+  if (state.status === "initializing" && !state.user) {
+    return { decision: "loading" };
+  }
+
+  if (!state.user || state.status === "unauthenticated") {
+    return { decision: "redirect_login", from: pathname };
+  }
+
+  if (!allowedRoles.includes(state.user.role)) {
+    const target = ROLE_HOME_MAP[state.user.role];
+    return {
+      decision: "redirect_home",
+      target,
+      notice: `Redirected to ${target}: role "${state.user.role}" cannot access ${pathname}.`,
+    };
+  }
+
+  return { decision: "allow" };
+}

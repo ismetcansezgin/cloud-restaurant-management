@@ -1,17 +1,18 @@
-import { useEffect } from "react";
 import {
   BrowserRouter,
   Navigate,
   Route,
   Routes,
-  useNavigate,
 } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QrShell } from "@/components/QrShell";
-import { registerUnauthorizedHandler } from "@/lib/apiClient";
-import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
+import { LoadingState, ToastProvider } from "@/components/ui";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { getRoleHomeRoute } from "@/lib/auth";
+import { ENV } from "@/lib/env";
 import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
+import { WS_DEBUG_ROUTE } from "@/lib/wsDebugHarness";
 import { LoginPage } from "@/pages/LoginPage";
 import {
   CashierView,
@@ -20,9 +21,13 @@ import {
   QrOrderView,
   WaiterView,
 } from "@/pages/RouteViews";
+import { WsDebugHarnessPage } from "@/pages/WsDebugHarnessPage";
 
 function RootRedirect() {
-  const user = getAuthenticatedUser();
+  const { user, isInitializing } = useAuth();
+  if (isInitializing && !user) {
+    return <LoadingState label="Restoring session..." />;
+  }
   if (!user) {
     return <Navigate to="/login" replace />;
   }
@@ -30,15 +35,6 @@ function RootRedirect() {
 }
 
 function AppRoutes() {
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    registerUnauthorizedHandler(() => {
-      navigate("/login", { replace: true });
-    });
-    return () => registerUnauthorizedHandler(null);
-  }, [navigate]);
-
   return (
     <Routes>
       <Route element={<QrShell />}>
@@ -79,6 +75,18 @@ function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        {ENV.wsDebugEnabled && (
+          <Route
+            path={WS_DEBUG_ROUTE}
+            element={
+              <ProtectedRoute
+                allowedRoles={["waiter", "chef", "cashier", "manager"]}
+              >
+                <WsDebugHarnessPage />
+              </ProtectedRoute>
+            }
+          />
+        )}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
@@ -88,7 +96,11 @@ function AppRoutes() {
 export function App() {
   return (
     <BrowserRouter>
-      <AppRoutes />
+      <ToastProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

@@ -11,7 +11,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from jwt import ExpiredSignatureError
 from jwt import InvalidTokenError as PyJWTInvalidTokenError
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .config import BaseServiceSettings, get_settings
 from .models import UserRole
@@ -49,10 +49,16 @@ class QRTokenPayload(BaseModel):
     typ: Literal["table_qr"]
     tenant_id: UUID
     table_id: UUID
-    table_number: int
-    qr_version: int
+    table_number: int = Field(ge=1)
+    qr_version: int = Field(ge=1)
     iat: int
     exp: int
+
+    @model_validator(mode="after")
+    def _validate_exp_after_iat(self) -> QRTokenPayload:
+        if self.exp <= self.iat:
+            raise ValueError("QR token exp must be strictly greater than iat.")
+        return self
 
 
 def hash_password(plain_password: str) -> str:
@@ -220,6 +226,8 @@ def decode_qr_token(
 ) -> QRTokenPayload:
     """Decode and validate a signed table QR token without trusting raw caller inputs."""
     cfg = settings or get_settings()
+    if not token or not token.strip() or len(token) > cfg.qr_max_token_length:
+        raise InvalidTokenError("Invalid table QR token.")
     try:
         raw_payload = jwt.decode(
             token,

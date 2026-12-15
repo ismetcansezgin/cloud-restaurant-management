@@ -1,39 +1,51 @@
 import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
-import { getAuthenticatedUser, getRoleHomeRoute } from "@/lib/auth";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { LoadingState } from "@/components/ui";
+import { useAuth } from "@/context/AuthContext";
+import { evaluateProtectedRoute } from "@/lib/authState";
 import type { UserRole } from "@/types/api";
 
-interface ProtectedRouteProps {
+export interface ProtectedRouteProps {
   allowedRoles: readonly UserRole[];
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 /**
- * Enforces staff authentication and role-based route access (`FR-8`).
+ * Enforces staff authentication and role-based route access (`FR-8`) via `AuthContext`.
  */
 export function ProtectedRoute({
   allowedRoles,
   children,
 }: ProtectedRouteProps) {
   const location = useLocation();
-  const user = getAuthenticatedUser();
+  const { status, user } = useAuth();
 
-  if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  const guard = evaluateProtectedRoute(
+    { status, user },
+    allowedRoles,
+    location.pathname,
+  );
+
+  switch (guard.decision) {
+    case "loading":
+      return <LoadingState label="Verifying your session..." />;
+    case "redirect_login":
+      return (
+        <Navigate
+          to="/login"
+          replace
+          state={{ from: guard.from }}
+        />
+      );
+    case "redirect_home":
+      return (
+        <Navigate
+          to={guard.target}
+          replace
+          state={{ accessDeniedNotice: guard.notice }}
+        />
+      );
+    case "allow":
+      return <>{children ?? <Outlet />}</>;
   }
-
-  if (!allowedRoles.includes(user.role)) {
-    const homeRoute = getRoleHomeRoute(user.role);
-    return (
-      <Navigate
-        to={homeRoute}
-        replace
-        state={{
-          accessDeniedNotice: `Redirected to ${homeRoute}: role "${user.role}" cannot access ${location.pathname}.`,
-        }}
-      />
-    );
-  }
-
-  return <>{children}</>;
 }
