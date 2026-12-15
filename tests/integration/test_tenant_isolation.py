@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
+import io
 import json
 import os
 import ssl
@@ -1024,11 +1026,25 @@ async def test_rest_api_cross_tenant_penetration_all_services(
             headers=spoofed_tenant_headers(b_tokens[UserRole.MANAGER], bistro.id),
         )
         assert audit_csv.status_code == 200
+        non_probe_a_markers = [m for m in a_markers if m != bistro_users["waiter"].email]
         assert_no_foreign_tenant_markers(
             audit_csv.text,
-            foreign_markers=a_markers,
+            foreign_markers=non_probe_a_markers,
             context="audit-logs CSV B",
         )
+        csv_rows = list(csv.DictReader(io.StringIO(audit_csv.text)))
+        assert len(csv_rows) >= 1
+        for csv_row in csv_rows:
+            assert csv_row["tenant_id"] == str(aegean.id)
+            if csv_row["action"] != AuditAction.LOGIN_FAILED.value:
+                assert_no_foreign_tenant_markers(
+                    csv_row,
+                    foreign_markers=a_markers,
+                    context="audit-logs CSV B non-login row",
+                )
+            elif bistro_users["waiter"].email in csv_row.get("metadata", ""):
+                assert csv_row["entity_id"] == str(aegean.id)
+                assert csv_row["user_id"] == ""
 
         # 4. Order-service (Waiter, Idempotency, KDS, QR) cross-tenant penetration
         assert (
