@@ -107,7 +107,7 @@ jobs:
           bash -n infra/postgres/init/01_init_app_role.sh
 
       - name: Syntax-check helper Python scripts
-        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py infra/docker/placeholder_service.py
+        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
   live-stack-smoke:
     name: Live Docker Compose Stack & Integration Smoke
@@ -141,16 +141,27 @@ jobs:
       - name: Build and start Docker Compose stack
         run: docker compose up -d --build
 
-      - name: Wait for Nginx TLS 1.3 and backend readiness probes
+      - name: Wait for Nginx TLS 1.3 and all 6 backend services readiness
         run: |
+          CONTAINERS="restaurant-postgres restaurant-redis restaurant-nginx restaurant-auth-service restaurant-menu-stock-service restaurant-order-service restaurant-billing-reports-service restaurant-realtime-gateway restaurant-stock-worker"
           for attempt in $(seq 1 45); do
-            if curl -kfsS --max-time 3 https://localhost/healthz >/dev/null \
+            all_healthy=true
+            for cname in ${CONTAINERS}; do
+              status=$(docker inspect --format '{{.State.Health.Status}}' "${cname}" 2>/dev/null || echo "missing")
+              if [ "${status}" != "healthy" ]; then
+                all_healthy=false
+                break
+              fi
+            done
+            if [ "${all_healthy}" = "true" ] \
+              && curl -kfsS --max-time 3 https://localhost/healthz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/api/v1/auth/readyz >/dev/null \
-              && curl -kfsS --max-time 3 https://localhost/api/v1/menu/healthz >/dev/null \
+              && curl -kfsS --max-time 3 https://localhost/api/v1/menu/readyz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/api/v1/orders/readyz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/api/v1/bills/readyz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/ws/readyz >/dev/null; then
-              echo "All Nginx TLS & backend readiness probes succeeded on attempt ${attempt}."
+              echo "All 9 Compose containers healthy and all Nginx TLS /readyz probes succeeded on attempt ${attempt}."
+              docker compose ps
               exit 0
             fi
             sleep 2

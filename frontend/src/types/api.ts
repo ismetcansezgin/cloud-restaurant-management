@@ -135,6 +135,7 @@ export interface CreateStaffUserRequest {
 export interface DeactivateStaffUserResponse {
   id: string;
   is_active: boolean;
+  detail: string;
   full_name?: string;
   email?: string;
   message?: string;
@@ -180,7 +181,7 @@ export interface UpdateMenuItemRequest {
 
 export interface UpdateMenuStockRequest {
   stock_qty: number;
-  reason?: string;
+  reason?: string | null;
 }
 
 export interface UpdateMenuStockResponse {
@@ -346,7 +347,7 @@ export interface KdsQueueResponse {
 export interface OrderStatusTransitionResponse {
   order_id: string;
   status: OrderStatus;
-  table_status?: TableStatus;
+  table_status?: TableStatus | null;
   updated_at: string;
 }
 
@@ -573,4 +574,33 @@ export interface RevenueReportResponse {
   summary: RevenueSummary;
   daily_series: DailyRevenuePoint[];
   top_items: TopSellingItem[];
+}
+
+export interface MenuQueryParams {
+  category?: string;
+  available_only?: boolean;
+}
+
+export interface BillHistoryQueryParams {
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RevenueReportQueryParams {
+  from?: string;
+  to?: string;
+  top_limit?: number;
+}
+
+export interface SoldOutErrorPayload {
+  detail: string;
+  menu_item_id: string;
+}
+
+export interface UnreadyOrdersErrorPayload {
+  detail: string;
+  blocking_order_ids: string[];
+  blocking_orders: BlockingOrder[];
 }
