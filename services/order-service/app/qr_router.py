@@ -207,19 +207,41 @@ async def place_qr_order(
     session: Annotated[AsyncSession, Depends(get_qr_tenant_db_session)],
 ) -> OrderOut | JSONResponse:
     """Submit a customer QR order with rate limiting, idempotency, and atomic stock guard."""
+    # Lock the target table row to serialize QR orders against concurrent Close Bill requests.
+    locked_table = (
+        await session.execute(
+            select(RestaurantTable)
+            .where(
+                RestaurantTable.id == context.table.id,
+                RestaurantTable.tenant_id == context.tenant.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if (
+        locked_table is None
+        or locked_table.qr_version != context.payload.qr_version
+        or locked_table.table_number != context.payload.table_number
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=INVALID_QR_TOKEN_DETAIL,
+        )
+
     currency = context.tenant.currency or context.settings.default_currency
     return await create_tenant_order(
         session=session,
         request=request,
         settings=context.settings,
         tenant_id=context.tenant.id,
-        table_id=context.table.id,
+        table_id=locked_table.id,
         items=body.items,
         source=OrderSource.QR,
         created_by_user_id=None,
         response_message="Your order has been sent to the kitchen",
         idempotency_endpoint="/api/v1/qr/orders",
-        table=context.table,
+        table=locked_table,
         currency=currency,
     )
 

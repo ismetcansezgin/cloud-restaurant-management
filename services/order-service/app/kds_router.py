@@ -77,6 +77,7 @@ async def _lock_tenant_order(
             select(Order)
             .where(Order.id == order_id, Order.tenant_id == tenant_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if order is None:
@@ -98,6 +99,7 @@ async def _lock_tenant_table(
             select(RestaurantTable)
             .where(RestaurantTable.id == table_id, RestaurantTable.tenant_id == tenant_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if table is None:
@@ -106,6 +108,37 @@ async def _lock_tenant_table(
             detail="Table not found.",
         )
     return table
+
+
+async def _lock_table_then_order(
+    session: AsyncSession,
+    *,
+    order_id: UUID,
+    tenant_id: UUID,
+) -> tuple[Order, RestaurantTable]:
+    """Lock `tables` before `orders` (canonical global lock order) to prevent AB-BA deadlocks."""
+    initial_order = (
+        await session.execute(
+            select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if initial_order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    table = await _lock_tenant_table(
+        session,
+        table_id=initial_order.table_id,
+        tenant_id=tenant_id,
+    )
+    order = await _lock_tenant_order(
+        session,
+        order_id=order_id,
+        tenant_id=tenant_id,
+    )
+    return order, table
 
 
 @router.get("/kds", response_model=KdsQueueResponse)
@@ -161,7 +194,7 @@ async def mark_order_preparing(
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> OrderStatusTransitionOut:
     """Transition an order from `pending` to `preparing` (Chef/Manager)."""
-    order = await _lock_tenant_order(
+    order, table = await _lock_table_then_order(
         session,
         order_id=order_id,
         tenant_id=current_user.tenant_id,
@@ -176,20 +209,13 @@ async def mark_order_preparing(
     order.status = OrderStatus.PREPARING.value
     order.updated_at = now
     await session.flush()
-
-    table_status = (
-        await session.execute(
-            select(RestaurantTable.status).where(
-                RestaurantTable.id == order.table_id,
-                RestaurantTable.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).scalar_one_or_none()
+    if hasattr(session, "commit"):
+        await session.commit()
 
     return OrderStatusTransitionOut(
         order_id=order.id,
         status=OrderStatus.PREPARING,
-        table_status=TableStatus(table_status) if table_status is not None else None,
+        table_status=TableStatus(table.status),
         updated_at=now,
     )
 
@@ -202,7 +228,7 @@ async def mark_order_ready(
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> OrderStatusTransitionOut:
     """Transition `pending`/`preparing` order to `ready`, update table status, and emit events."""
-    order = await _lock_tenant_order(
+    order, table = await _lock_table_then_order(
         session,
         order_id=order_id,
         tenant_id=current_user.tenant_id,
@@ -212,12 +238,6 @@ async def mark_order_ready(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Order cannot move to ready from '{order.status}'.",
         )
-
-    table = await _lock_tenant_table(
-        session,
-        table_id=order.table_id,
-        tenant_id=current_user.tenant_id,
-    )
     previous_status = order.status
     now = datetime.now(UTC)
     order.status = OrderStatus.READY.value
@@ -258,6 +278,8 @@ async def mark_order_ready(
         },
     )
     await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:
@@ -305,7 +327,7 @@ async def mark_order_delivered(
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> OrderStatusTransitionOut:
     """Transition an order from `ready` to `delivered` and record `ORDER_DELIVERED` audit."""
-    order = await _lock_tenant_order(
+    order, table = await _lock_table_then_order(
         session,
         order_id=order_id,
         tenant_id=current_user.tenant_id,
@@ -321,15 +343,6 @@ async def mark_order_delivered(
     order.updated_at = now
     await session.flush()
 
-    table_row = (
-        await session.execute(
-            select(RestaurantTable.id, RestaurantTable.table_number, RestaurantTable.status).where(
-                RestaurantTable.id == order.table_id,
-                RestaurantTable.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).mappings().first()
-
     await write_audit_log(
         session,
         tenant_id=current_user.tenant_id,
@@ -338,16 +351,18 @@ async def mark_order_delivered(
         entity_id=order.id,
         user_id=current_user.id,
         metadata={
-            "table_id": str(order.table_id),
-            "table_number": int(table_row["table_number"]) if table_row is not None else None,
+            "table_id": str(table.id),
+            "table_number": table.table_number,
         },
     )
     await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
 
     return OrderStatusTransitionOut(
         order_id=order.id,
         status=OrderStatus.DELIVERED,
-        table_status=TableStatus(table_row["status"]) if table_row is not None else None,
+        table_status=TableStatus(table.status),
         updated_at=now,
     )
 
@@ -361,7 +376,7 @@ async def cancel_order(
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> OrderStatusTransitionOut:
     """Cancel a `pending`/`preparing` order, restore stock, recalculate table status, and audit."""
-    order = await _lock_tenant_order(
+    order, table = await _lock_table_then_order(
         session,
         order_id=order_id,
         tenant_id=current_user.tenant_id,
@@ -371,12 +386,6 @@ async def cancel_order(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Order cannot be cancelled from '{order.status}'.",
         )
-
-    table = await _lock_tenant_table(
-        session,
-        table_id=order.table_id,
-        tenant_id=current_user.tenant_id,
-    )
     order_items = (
         await session.execute(
             select(OrderItem).where(
@@ -482,6 +491,8 @@ async def cancel_order(
         },
     )
     await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:

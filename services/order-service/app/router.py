@@ -148,10 +148,13 @@ async def create_tenant_order(
     if resolved_table is None:
         resolved_table = (
             await session.execute(
-                select(RestaurantTable).where(
+                select(RestaurantTable)
+                .where(
                     RestaurantTable.id == table_id,
                     RestaurantTable.tenant_id == tenant_id,
                 )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if resolved_table is None:
