@@ -46,6 +46,7 @@ EXPECTED_HEALTH_ROUTES: list[tuple[str, str]] = [
 
 EXPECTED_READY_ROUTES: list[tuple[str, str]] = [
     ("/api/v1/auth/readyz", "auth-service"),
+    ("/api/v1/menu/readyz", "menu-stock-service"),
     ("/api/v1/orders/readyz", "order-service"),
     ("/api/v1/bills/readyz", "billing-reports-service"),
     ("/ws/readyz", "realtime-gateway"),
