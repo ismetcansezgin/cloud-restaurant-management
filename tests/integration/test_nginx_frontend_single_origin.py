@@ -102,7 +102,7 @@ async def test_day14_single_origin_frontend_auth_and_wss_handshake(
             f"{origin}/api/v1/auth/login",
             headers={"Origin": origin},
             json={
-                "restaurant_slug": "bistro-demo",
+                "tenant_slug": "bistro-demo",
                 "email": "waiter@bistro.local",
                 "password": password,
             },
