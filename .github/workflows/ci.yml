@@ -103,6 +103,7 @@ jobs:
         run: |
           bash -n infra/docker/run-service.sh
           bash -n infra/nginx/10-generate-self-signed-cert.sh
+          bash -n infra/nginx/15-configure-frontend-mode.sh
           bash -n infra/nginx/generate-certs.sh
           bash -n infra/postgres/init/01_init_app_role.sh
 
@@ -154,6 +155,7 @@ jobs:
               fi
             done
             if [ "${all_healthy}" = "true" ] \
+              && curl -kfsS --max-time 3 https://localhost/ >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/healthz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/api/v1/auth/readyz >/dev/null \
               && curl -kfsS --max-time 3 https://localhost/api/v1/menu/readyz >/dev/null \
