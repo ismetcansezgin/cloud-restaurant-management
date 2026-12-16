@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from shared.audit import configure_json_logging
+from shared.cors import configure_cors
 from shared.db import check_database_health, create_db_engine, create_session_factory
 from shared.qr_protection import QRRateLimitMiddleware
 from shared.redis_client import close_redis, create_redis_client, ping_redis
@@ -22,6 +22,7 @@ from .kds_router import router as kds_router
 from .qr_router import router as qr_router
 from .router import SoldOutError
 from .router import router as order_router
+from .snapshot_router import router as snapshot_router
 
 SERVICE_NAME = "order-service"
 
@@ -78,17 +79,11 @@ def create_app(
     if db_session_factory is not None:
         application.state.db_session_factory = db_session_factory
 
-    # Register IdempotencyKeyMiddleware and QRRateLimitMiddleware before CORSMiddleware
+    # Register IdempotencyKeyMiddleware and QRRateLimitMiddleware before CORS
     # (LIFO execution order) so CORS headers wrap 429/401/400 middleware responses.
     application.add_middleware(IdempotencyKeyMiddleware)
     application.add_middleware(QRRateLimitMiddleware)
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    configure_cors(application, cfg)
 
     @application.exception_handler(SoldOutError)
     async def sold_out_exception_handler(
@@ -105,6 +100,7 @@ def create_app(
         )
 
     application.include_router(order_router)
+    application.include_router(snapshot_router)
     application.include_router(kds_router)
     application.include_router(qr_router)
 

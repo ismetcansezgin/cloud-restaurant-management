@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
@@ -9,14 +11,16 @@ from uuid import UUID
 
 import jwt
 from fastapi import WebSocket
-from jwt import PyJWTError
+from jwt import ExpiredSignatureError, PyJWTError
 
+from shared.cors import is_origin_allowed
 from shared.redis_client import is_jti_revoked
 
 from .config import RealtimeGatewaySettings
 
 WS_CLOSE_UNAUTHORIZED = 4401
 WS_CLOSE_FORBIDDEN_CHANNEL = 4403
+CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 ROLE_ALLOWED_CHANNELS: dict[str, set[str]] = {
     "waiter": {"tables", "kds"},
@@ -69,6 +73,35 @@ class AuthenticatedSocketContext:
     jti: str
     exp: int
     channels: tuple[str, ...]
+    client_id: str | None = None
+
+
+def extract_client_id(websocket: WebSocket) -> str | None:
+    """Extract optional client session identifier (`?client_id=`) for reconnect dedup."""
+    raw = websocket.query_params.get("client_id")
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or not CLIENT_ID_PATTERN.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def validate_websocket_origin(
+    websocket: WebSocket,
+    settings: RealtimeGatewaySettings,
+) -> bool:
+    """Validate optional browser `Origin` header against CORS policy and Host."""
+    origin = websocket.headers.get("origin")
+    if not origin or not origin.strip():
+        return True
+    request_host = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
+    return is_origin_allowed(
+        origin,
+        allowed_origins=settings.cors_origin_list,
+        allowed_origin_regex=getattr(settings, "cors_origin_regex", None),
+        request_host=request_host,
+    )
 
 
 def extract_token(websocket: WebSocket) -> str | None:
@@ -120,7 +153,10 @@ async def authenticate_websocket(
     settings: RealtimeGatewaySettings,
     redis_client: Any,
 ) -> tuple[AuthenticatedSocketContext | None, int | None, str | None]:
-    """Authenticate a WebSocket handshake against JWT signature, JTI revocation, and RBAC."""
+    """Authenticate WS handshake against Origin, JWT signature, JTI revocation, and RBAC."""
+    if not validate_websocket_origin(websocket, settings):
+        return None, WS_CLOSE_FORBIDDEN_CHANNEL, "Forbidden origin"
+
     token = extract_token(websocket)
     if not token:
         return None, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
@@ -132,6 +168,8 @@ async def authenticate_websocket(
             algorithms=[settings.jwt_algorithm],
             options={"require": ["sub", "tenant_id", "role", "type", "jti", "iat", "exp"]},
         )
+    except ExpiredSignatureError:
+        return None, WS_CLOSE_UNAUTHORIZED, "Token expired"
     except PyJWTError:
         return None, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
 
@@ -175,10 +213,34 @@ async def authenticate_websocket(
             jti=jti.strip(),
             exp=exp,
             channels=tuple(channels),
+            client_id=extract_client_id(websocket),
         ),
         None,
         None,
     )
+
+
+async def revalidate_active_session(
+    jti: str,
+    exp: int,
+    redis_client: Any,
+    *,
+    now_ts: float | None = None,
+) -> tuple[bool, str | None]:
+    """Verify an active WebSocket session has not expired or had its JWT JTI revoked."""
+    current_ts = time.time() if now_ts is None else now_ts
+    if exp > 0 and current_ts >= exp:
+        return False, "Token expired"
+
+    if redis_client is not None and jti.strip():
+        try:
+            if await is_jti_revoked(redis_client, jti.strip()):
+                return False, "Token revoked"
+        except Exception:
+            # Fail open on transient Redis lookup glitches during keepalive pings.
+            pass
+
+    return True, None
 
 
 def is_event_permitted(
