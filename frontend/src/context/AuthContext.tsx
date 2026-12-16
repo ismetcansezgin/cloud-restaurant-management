@@ -5,14 +5,21 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useState,
   type ReactNode,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiClientError, registerUnauthorizedHandler } from "@/lib/apiClient";
+import { useToast } from "@/components/ui";
+import {
+  ApiClientError,
+  refreshAccessToken,
+  registerUnauthorizedHandler,
+} from "@/lib/apiClient";
 import { fetchCurrentUser, loginStaff, logoutStaff } from "@/lib/auth";
 import {
   authReducer,
   createInitialAuthState,
+  getTokenRefreshDelayMs,
   hasAnyRole,
   type AuthStatus,
 } from "@/lib/authState";
@@ -32,17 +39,22 @@ export interface AuthContextValue {
   login: (credentials: LoginRequest) => Promise<LoginResponse>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<AuthUser | null>;
+  refreshSession: () => Promise<string | null>;
   hasRole: (...roles: UserRole[]) => boolean;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 /**
  * Global authentication provider synchronizing JWT storage, `/auth/me` bootstrap,
- * 401 session expiry redirects, and cross-tab storage updates.
+ * proactive token refresh, 401 session expiry redirects, and cross-tab storage updates.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const { showToast } = useToast();
+  const [tokenRevision, setTokenRevision] = useState(0);
   const [state, dispatch] = useReducer(authReducer, undefined, () =>
     createInitialAuthState(
       storage.getUser(),
@@ -54,10 +66,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     registerUnauthorizedHandler(() => {
       storage.clearSession();
       dispatch({ type: "LOGOUT" });
+      showToast({
+        title: "Session expired",
+        description: "Your session has expired. Please sign in again.",
+        variant: "warning",
+        durationMs: 5000,
+      });
       navigate("/login", { replace: true });
     });
     return () => registerUnauthorizedHandler(null);
-  }, [navigate]);
+  }, [navigate, showToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!hasToken || !storedUser) {
         dispatch({ type: "LOGOUT" });
       } else {
+        setTokenRevision((prev) => prev + 1);
         dispatch({ type: "BOOTSTRAP_COMPLETE", user: storedUser });
       }
     };
@@ -115,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (credentials: LoginRequest): Promise<LoginResponse> => {
       const response = await loginStaff(credentials);
+      setTokenRevision((prev) => prev + 1);
       dispatch({ type: "LOGIN_SUCCESS", user: response.user });
       return response;
     },
@@ -144,6 +164,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshSession = useCallback(async (): Promise<string | null> => {
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      setTokenRevision((prev) => prev + 1);
+      return nextToken;
+    }
+
+    storage.clearSession();
+    dispatch({ type: "LOGOUT" });
+    showToast({
+      title: "Session expired",
+      description: "Please sign in again to continue.",
+      variant: "warning",
+      durationMs: 5000,
+    });
+    navigate("/login", { replace: true });
+    return null;
+  }, [navigate, showToast]);
+
+  useEffect(() => {
+    if (state.status !== "authenticated") {
+      return;
+    }
+
+    const token = storage.getAccessToken();
+    const delayMs = getTokenRefreshDelayMs(token);
+    if (delayMs === null) {
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      void refreshSession();
+    }, Math.min(delayMs, MAX_TIMEOUT_MS));
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [state.status, tokenRevision, refreshSession]);
+
   const hasRole = useCallback(
     (...roles: UserRole[]): boolean => hasAnyRole(state.user, roles),
     [state.user],
@@ -158,9 +217,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       refreshProfile,
+      refreshSession,
       hasRole,
     }),
-    [state.user, state.status, login, logout, refreshProfile, hasRole],
+    [
+      state.user,
+      state.status,
+      login,
+      logout,
+      refreshProfile,
+      refreshSession,
+      hasRole,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

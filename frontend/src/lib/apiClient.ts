@@ -49,7 +49,7 @@ function extractApiError(error: AxiosError<ApiErrorPayload>): ApiClientError {
   return new ApiClientError(status, detail, payload);
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = storage.getRefreshToken();
   if (!refreshToken) {
     storage.clearSession();

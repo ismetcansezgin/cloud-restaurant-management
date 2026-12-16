@@ -9,6 +9,7 @@ import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { QrShell } from "@/components/QrShell";
 import { LoadingState, ToastProvider } from "@/components/ui";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { RealtimeProvider } from "@/context/RealtimeContext";
 import { getRoleHomeRoute } from "@/lib/auth";
 import { ENV } from "@/lib/env";
 import { STAFF_ROUTE_ROLES } from "@/lib/routeAccess";
@@ -98,7 +99,9 @@ export function App() {
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
-          <AppRoutes />
+          <RealtimeProvider>
+            <AppRoutes />
+          </RealtimeProvider>
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
