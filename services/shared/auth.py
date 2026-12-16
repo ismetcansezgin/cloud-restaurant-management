@@ -16,6 +16,14 @@ from .security import TokenError, TokenExpiredError, decode_jwt_token
 
 _BEARER_SCHEME = HTTPBearer(auto_error=False)
 
+MISSING_BEARER_DETAIL = "Missing or invalid Authorization Bearer token."
+EXPIRED_ACCESS_TOKEN_DETAIL = "Access token has expired."
+INVALID_TOKEN_DETAIL = "Invalid authentication token."
+REVOKED_TOKEN_DETAIL = "Token has been revoked."
+INSUFFICIENT_PERMISSIONS_DETAIL = "Insufficient permissions for this action."
+MANAGER_ONLY_DETAIL = "Only users with the manager role can perform this action."
+CASHIER_ONLY_DETAIL = "Only users with the cashier role can close a table bill."
+
 
 class CurrentUser(BaseModel):
     """Authenticated staff identity extracted solely from a verified access JWT."""
@@ -39,37 +47,38 @@ async def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER_SCHEME)],
 ) -> CurrentUser:
     """Validate Bearer JWT, check Redis JTI revocation, and return CurrentUser."""
-    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
+    raw_token = credentials.credentials.strip() if credentials and credentials.credentials else ""
+    if credentials is None or credentials.scheme.lower() != "bearer" or not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Authorization Bearer token.",
+            detail=MISSING_BEARER_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     settings: BaseServiceSettings = getattr(request.app.state, "settings", None) or get_settings()
     try:
         payload = decode_jwt_token(
-            credentials.credentials,
+            raw_token,
             expected_type="access",
             settings=settings,
         )
     except TokenExpiredError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Access token has expired.",
+            detail=EXPIRED_ACCESS_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     except TokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token.",
+            detail=INVALID_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
     if await _is_jti_revoked(request, payload.jti):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has been revoked.",
+            detail=REVOKED_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -91,7 +100,7 @@ def require_roles(
         role.value if isinstance(role, UserRole) else UserRole(role).value
         for role in allowed_roles
     }
-    error_detail = detail or "Insufficient permissions for this action."
+    error_detail = detail or INSUFFICIENT_PERMISSIONS_DETAIL
 
     async def _role_guard(
         current_user: Annotated[CurrentUser, Depends(get_current_user)],
@@ -108,11 +117,11 @@ def require_roles(
 
 require_manager = require_roles(
     UserRole.MANAGER,
-    detail="Only users with the manager role can perform this action.",
+    detail=MANAGER_ONLY_DETAIL,
 )
 require_cashier = require_roles(
     UserRole.CASHIER,
-    detail="Only users with the cashier role can close a table bill.",
+    detail=CASHIER_ONLY_DETAIL,
 )
 require_chef_or_manager = require_roles(UserRole.CHEF, UserRole.MANAGER)
 require_waiter_or_manager = require_roles(UserRole.WAITER, UserRole.MANAGER)

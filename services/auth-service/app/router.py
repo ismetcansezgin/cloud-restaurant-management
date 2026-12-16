@@ -18,6 +18,7 @@ from shared.models import Tenant, User, UserRole
 from shared.redis_client import is_jti_revoked, revoke_jti
 from shared.security import (
     TokenError,
+    TokenExpiredError,
     create_access_token,
     create_refresh_token,
     decode_jwt_token,
@@ -41,6 +42,10 @@ from .schemas import (
 
 INVALID_CREDENTIALS_DETAIL = "Invalid email, password, or restaurant code."
 RATE_LIMIT_DETAIL = "Too many failed login attempts. Please try again shortly."
+EXPIRED_REFRESH_TOKEN_DETAIL = "Refresh token has expired."
+INVALID_REFRESH_TOKEN_DETAIL = "Invalid refresh token."
+REVOKED_REFRESH_TOKEN_DETAIL = "Refresh token has been revoked."
+INACTIVE_SESSION_DETAIL = "User session is no longer active."
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -228,10 +233,16 @@ async def refresh_tokens(
             expected_type="refresh",
             settings=settings,
         )
+    except TokenExpiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=EXPIRED_REFRESH_TOKEN_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     except TokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token.",
+            detail=INVALID_REFRESH_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
@@ -239,7 +250,7 @@ async def refresh_tokens(
     if redis_client is not None and await is_jti_revoked(redis_client, payload.jti):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token has been revoked.",
+            detail=REVOKED_REFRESH_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -251,7 +262,7 @@ async def refresh_tokens(
     if tenant is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User session is no longer active.",
+            detail=INACTIVE_SESSION_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -269,7 +280,7 @@ async def refresh_tokens(
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User session is no longer active.",
+            detail=INACTIVE_SESSION_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -321,7 +332,7 @@ async def get_me(
     if user is None or tenant is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User session is no longer active.",
+            detail=INACTIVE_SESSION_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
