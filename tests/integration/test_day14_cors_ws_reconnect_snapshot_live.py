@@ -223,7 +223,7 @@ async def test_live_snapshot_resync_lifecycle_rbac_and_tenant_isolation(
             json={"table_id": table_id, "payment_method": "card"},
             headers={"Authorization": f"Bearer {cashier_tok}"},
         )
-        assert close_res.status_code == 200
+        assert close_res.status_code == 201
 
         post_close_snap = await client.get(
             f"{live_tls_base_url}/api/v1/orders/snapshot?channels=tables",
@@ -293,9 +293,9 @@ async def test_live_wss_origin_client_id_superseding_and_logout_ping_revocation(
                 hello_new = json.loads(await asyncio.wait_for(ws_new.recv(), timeout=5.0))
                 assert hello_new["type"] == "connected"
 
-                with pytest.raises(ConnectionClosed) as old_closed:
+                with pytest.raises(ConnectionClosed):
                     await asyncio.wait_for(ws_old.recv(), timeout=5.0)
-                assert old_closed.value.code == 1000
+                assert ws_old.close_code == 1000
 
                 # Sibling tab still works (pong on ping)
                 await ws_sibling.send(json.dumps({"type": "ping"}))
@@ -307,14 +307,14 @@ async def test_live_wss_origin_client_id_superseding_and_logout_ping_revocation(
                     f"{live_tls_base_url}/api/v1/auth/logout",
                     headers={"Authorization": f"Bearer {waiter_tok}"},
                 )
-                assert logout_res.status_code == 200
+                assert logout_res.status_code == 204
 
                 await ws_new.send(json.dumps({"type": "ping"}))
-                with pytest.raises(ConnectionClosed) as revoked_close:
+                with pytest.raises(ConnectionClosed):
                     deadline = time.perf_counter() + 5.0
                     while time.perf_counter() < deadline:
                         await asyncio.wait_for(ws_new.recv(), timeout=1.0)
-                assert revoked_close.value.code == 4401
+                assert ws_new.close_code == 4401
             finally:
                 await ws_new.close()
         finally:
