@@ -114,25 +114,25 @@ async def test_live_snapshot_resync_lifecycle_rbac_and_tenant_isolation(
             client,
             live_tls_base_url,
             tenant_slug="bistro-istanbul",
-            email="waiter@bistro-istanbul.demo",
+            email="waiter@bistro.local",
         )
         chef_tok, _ = await _login_actor(
             client,
             live_tls_base_url,
             tenant_slug="bistro-istanbul",
-            email="chef@bistro-istanbul.demo",
+            email="chef@bistro.local",
         )
         cashier_tok, _ = await _login_actor(
             client,
             live_tls_base_url,
             tenant_slug="bistro-istanbul",
-            email="cashier@bistro-istanbul.demo",
+            email="cashier@bistro.local",
         )
         mgr_b_tok, tenant_b = await _login_actor(
             client,
             live_tls_base_url,
-            tenant_slug="anatolian-grill",
-            email="manager@anatolian-grill.demo",
+            tenant_slug="aegean-kitchen",
+            email="manager@aegean.local",
         )
 
         # Chef is forbidden from requesting tables channel in snapshot
@@ -247,7 +247,7 @@ async def test_live_wss_origin_client_id_superseding_and_logout_ping_revocation(
             client,
             live_tls_base_url,
             tenant_slug="bistro-istanbul",
-            email="waiter@bistro-istanbul.demo",
+            email="waiter@bistro.local",
         )
 
         # 1. Foreign Origin is rejected with 4403
