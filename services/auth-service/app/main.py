@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from shared.audit import configure_json_logging
+from shared.cors import configure_cors
 from shared.db import check_database_health, create_db_engine, create_session_factory
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
@@ -73,13 +73,7 @@ def create_app(
     if db_session_factory is not None:
         application.state.db_session_factory = db_session_factory
 
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    configure_cors(application, cfg)
 
     application.include_router(auth_router)
 

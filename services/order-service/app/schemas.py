@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from shared.models import OrderSource, OrderStatus, TableStatus
+from shared.models import OrderSource, OrderStatus, TableStatus, UserRole
 
 
 def format_money(value: Decimal | int | str) -> str:
@@ -160,3 +160,45 @@ class SoldOutErrorDetail(BaseModel):
 
     detail: str = "This item is currently sold out"
     menu_item_id: UUID
+
+
+class SnapshotTableOut(BaseModel):
+    """Table summary projected in GET /api/v1/orders/snapshot for reconnect state resync."""
+
+    id: UUID
+    table_number: int
+    name: str
+    capacity: int
+    status: TableStatus
+    qr_version: int
+    active_order_count: int = 0
+    ready_order_count: int = 0
+    unready_order_count: int = 0
+    updated_at: datetime
+
+
+class SnapshotMenuItemOut(BaseModel):
+    """Menu availability snapshot projected for Waiter/Manager reconnect state resync."""
+
+    id: UUID
+    name: str
+    category: str
+    description: str | None = None
+    price: str
+    stock_qty: int
+    is_available: bool
+    is_sold_out: bool
+    updated_at: datetime
+
+
+class RealtimeSnapshotResponse(BaseModel):
+    """Role-scoped initial/reconnect resync snapshot envelope (Day 14)."""
+
+    tenant_id: UUID
+    role: UserRole
+    channels: list[str]
+    synced_at: datetime
+    tables: list[SnapshotTableOut] = Field(default_factory=list)
+    menu_items: list[SnapshotMenuItemOut] = Field(default_factory=list)
+    kds_orders: list[KdsOrderOut] = Field(default_factory=list)
+    ready_orders: list[KdsOrderOut] = Field(default_factory=list)

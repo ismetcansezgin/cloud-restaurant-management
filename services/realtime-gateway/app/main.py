@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from shared.audit import configure_json_logging
+from shared.cors import configure_cors
 from shared.redis_client import close_redis, create_redis_client, ping_redis
 
 from .auth import (
@@ -24,9 +23,10 @@ from .auth import (
     authenticate_websocket,
     extract_token,
     parse_channels,
+    revalidate_active_session,
 )
 from .config import RealtimeGatewaySettings
-from .hub import ClientConnection, TenantRoomHub
+from .hub import ClientConnection, TenantRoomHub, utc_now_z
 
 SERVICE_NAME = "realtime-gateway"
 
@@ -48,8 +48,7 @@ __all__ = [
 ]
 
 
-def _utc_now_z() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+_utc_now_z = utc_now_z
 
 
 def create_app(
@@ -94,13 +93,7 @@ def create_app(
     if redis_client is not None:
         application.state.redis = redis_client
 
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    configure_cors(application, cfg)
 
     @application.get("/ws/healthz")
     async def healthz() -> dict[str, str]:
@@ -142,6 +135,9 @@ def create_app(
             user_id=ctx.user_id,
             role=ctx.role,
             channels=frozenset(ctx.channels),
+            jti=ctx.jti,
+            exp=ctx.exp,
+            client_id=ctx.client_id,
         )
         await hub.register(conn)
 
@@ -158,20 +154,42 @@ def create_app(
                 return
 
             while True:
-                raw_text = await asyncio.wait_for(
-                    websocket.receive_text(),
+                frame = await asyncio.wait_for(
+                    websocket.receive(),
                     timeout=cfg.ws_idle_timeout_seconds,
                 )
+                if frame.get("type") == "websocket.disconnect":
+                    return
+
+                raw_text = frame.get("text")
+                if not isinstance(raw_text, str):
+                    continue
+
                 try:
                     message = json.loads(raw_text)
                 except json.JSONDecodeError:
                     continue
 
                 if isinstance(message, dict) and message.get("type") == "ping":
+                    session_ok, close_reason = await revalidate_active_session(
+                        conn.jti,
+                        conn.exp,
+                        getattr(application.state, "redis", None),
+                    )
+                    if not session_ok:
+                        try:
+                            await websocket.close(
+                                code=WS_CLOSE_UNAUTHORIZED,
+                                reason=close_reason or "Unauthorized",
+                            )
+                        except Exception:
+                            pass
+                        break
+
                     sent_pong = await conn.send_json(
                         {
                             "type": "pong",
-                            "timestamp": _utc_now_z(),
+                            "timestamp": utc_now_z(),
                         },
                         send_timeout=cfg.ws_send_timeout_seconds,
                     )

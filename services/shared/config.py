@@ -8,6 +8,8 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .cors import DEFAULT_CORS_ORIGINS, parse_cors_origins
+
 
 class BaseServiceSettings(BaseSettings):
     """Base configuration shared across backend FastAPI microservices and Alembic."""
@@ -20,7 +22,8 @@ class BaseServiceSettings(BaseSettings):
 
     app_env: str = "development"
     log_level: str = "INFO"
-    cors_origins: str = "https://localhost,http://localhost:5173"
+    cors_origins: str = DEFAULT_CORS_ORIGINS
+    cors_origin_regex: str | None = None
 
     database_url: str = (
         "postgresql+asyncpg://restaurant_app:change_me_local_dev_only"
@@ -53,8 +56,8 @@ class BaseServiceSettings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        """Parse comma-separated CORS origins into a clean list."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """Parse comma-separated CORS origins into a clean deduplicated list."""
+        return parse_cors_origins(self.cors_origins)
 
 
 @lru_cache
