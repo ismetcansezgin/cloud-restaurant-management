@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Badge, useToast } from "@/components/ui";
+import { WsConnectionBadge } from "@/components/WsConnectionBadge";
 import { useAuth } from "@/context/AuthContext";
 import { ENV } from "@/lib/env";
 import {
-  getAllowedStaffRoutes,
-  type StaffRoutePath,
-} from "@/lib/routeAccess";
+  getRoleShellConfig,
+  getShellNavLinks,
+} from "@/lib/realtimeStore";
 import { storage, type ThemeMode } from "@/lib/storage";
 import { WS_DEBUG_ROUTE } from "@/lib/wsDebugHarness";
 
@@ -13,21 +15,14 @@ interface AppShellLocationState {
   accessDeniedNotice?: string;
 }
 
-const ROUTE_LABELS: Record<StaffRoutePath, string> = {
-  "/waiter": "Waiter",
-  "/kds": "KDS",
-  "/cashier": "Cashier",
-  "/manager": "Manager",
-};
-
-const QR_DEMO_LINK = { to: "/qr/demo-token", label: "QR Menu" } as const;
-
 /**
- * Shared responsive layout shell with light/dark contrast toggle and role-aware navigation.
+ * Shared responsive layout shell (`NFR-7`, `NFR-12`) with role-specific navigation,
+ * live WebSocket status badge, light/dark toggle, and sign-out feedback.
  */
 export function AppShell() {
   const [theme, setTheme] = useState<ThemeMode>(() => storage.getTheme());
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
     null,
   );
@@ -35,24 +30,24 @@ export function AppShell() {
   const navigate = useNavigate();
 
   const { user: currentUser, logout } = useAuth();
+  const { showToast } = useToast();
+
+  const roleConfig = currentUser ? getRoleShellConfig(currentUser.role) : null;
+  const navLinks = getShellNavLinks(
+    currentUser?.role ?? null,
+    ENV.wsDebugEnabled,
+    WS_DEBUG_ROUTE,
+  );
+
   const accessDeniedNotice =
     (location.state as AppShellLocationState | null)?.accessDeniedNotice ??
     null;
   const showAccessNotice =
     Boolean(accessDeniedNotice) && dismissedNoticeKey !== location.key;
 
-  const navLinks = currentUser
-    ? [
-        ...getAllowedStaffRoutes(currentUser.role).map((route) => ({
-          to: route,
-          label: ROUTE_LABELS[route],
-        })),
-        QR_DEMO_LINK,
-        ...(ENV.wsDebugEnabled
-          ? [{ to: WS_DEBUG_ROUTE, label: "WS Debug" }]
-          : []),
-      ]
-    : [{ to: "/login", label: "Login" }, QR_DEMO_LINK];
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -72,6 +67,12 @@ export function AppShell() {
     setIsSigningOut(true);
     try {
       await logout();
+      showToast({
+        title: "Signed out",
+        description: "Your session has been closed.",
+        variant: "info",
+        durationMs: 3000,
+      });
       navigate("/login", { replace: true });
     } finally {
       setIsSigningOut(false);
@@ -79,26 +80,40 @@ export function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-surface-base text-ink-primary transition-colors">
-      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 backdrop-blur">
+    <div
+      data-role-shell={currentUser?.role ?? "guest"}
+      className="min-h-screen bg-surface-base text-ink-primary transition-colors"
+    >
+      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand-primary text-sm font-bold text-brand-contrast">
               CR
             </span>
             <div>
-              <p className="text-sm font-semibold leading-tight">
-                Cloud Restaurant SaaS
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold leading-tight">
+                  {roleConfig
+                    ? roleConfig.workspaceTitle
+                    : "Cloud Restaurant SaaS"}
+                </p>
+                {roleConfig && (
+                  <Badge variant={roleConfig.badgeVariant} size="sm">
+                    {roleConfig.roleLabel}
+                  </Badge>
+                )}
+              </div>
               <p className="text-xs text-ink-secondary">
-                Multi-Tenant Order &amp; KDS
+                {roleConfig
+                  ? roleConfig.subtitle
+                  : "Multi-Tenant Order & KDS"}
               </p>
             </div>
           </div>
 
           <nav
             aria-label="Primary routes"
-            className="flex flex-wrap items-center gap-1.5"
+            className="hidden flex-wrap items-center gap-1.5 md:flex"
           >
             {navLinks.map((link) => (
               <NavLink
@@ -120,7 +135,8 @@ export function AppShell() {
           <div className="flex flex-wrap items-center gap-2">
             {currentUser && (
               <>
-                <span className="rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1 text-xs text-ink-secondary">
+                <WsConnectionBadge />
+                <span className="hidden rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1 text-xs text-ink-secondary lg:inline-block">
                   <strong className="text-ink-primary">
                     {currentUser.full_name}
                   </strong>{" "}
@@ -145,8 +161,51 @@ export function AppShell() {
             >
               {theme === "dark" ? "Light Mode" : "Dark Mode"}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-label="Toggle navigation menu"
+              className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted md:hidden"
+            >
+              {mobileMenuOpen ? "Close" : "Menu"}
+            </button>
           </div>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="border-t border-line-subtle bg-surface-elevated px-4 py-3 md:hidden">
+            {currentUser && (
+              <p className="mb-2 text-xs text-ink-secondary">
+                <strong className="text-ink-primary">
+                  {currentUser.full_name}
+                </strong>{" "}
+                · {currentUser.role} · {currentUser.tenant_name}
+              </p>
+            )}
+            <nav
+              aria-label="Mobile routes"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {navLinks.map((link) => (
+                <NavLink
+                  key={link.to}
+                  to={link.to}
+                  className={({ isActive }) =>
+                    `rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      isActive
+                        ? "bg-brand-primary text-brand-contrast"
+                        : "text-ink-secondary hover:bg-surface-muted hover:text-ink-primary"
+                    }`
+                  }
+                >
+                  {link.label}
+                </NavLink>
+              ))}
+            </nav>
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
