@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,10 +34,27 @@ require_tables_reader = require_roles(
     UserRole.CASHIER,
     UserRole.MANAGER,
 )
+_QR_LINK_ROLES: frozenset[UserRole] = frozenset({UserRole.WAITER, UserRole.MANAGER})
 
 
-def _to_table_out(table: RestaurantTable) -> TableOut:
+def _to_table_out(
+    table: RestaurantTable,
+    *,
+    settings: MenuStockServiceSettings | None = None,
+    include_qr_link: bool = False,
+) -> TableOut:
     updated_at = table.updated_at or datetime.now(UTC)
+    qr_path: str | None = None
+    if include_qr_link:
+        cfg = settings or MenuStockServiceSettings()
+        qr_token = create_qr_token(
+            tenant_id=table.tenant_id,
+            table_id=table.id,
+            table_number=table.table_number,
+            qr_version=table.qr_version,
+            settings=cfg,
+        )
+        qr_path = f"/qr/{qr_token}"
     return TableOut(
         id=table.id,
         table_number=table.table_number,
@@ -45,6 +62,7 @@ def _to_table_out(table: RestaurantTable) -> TableOut:
         capacity=table.capacity,
         status=TableStatus(table.status),
         qr_version=table.qr_version,
+        qr_path=qr_path,
         updated_at=updated_at,
     )
 
@@ -75,27 +93,43 @@ def _build_qr_response(
 
 @router.get("", response_model=TableListResponse, status_code=status.HTTP_200_OK)
 async def list_tables(
+    request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_tables_reader)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableListResponse:
     """List dining tables for the caller's tenant sorted by table number."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
     rows = (
         await session.execute(
             select(RestaurantTable)
             .where(RestaurantTable.tenant_id == current_user.tenant_id)
-            .order_by(RestaurantTable.table_number.asc())
+            .order_by(RestaurantTable.table_number.asc(), RestaurantTable.id.asc())
         )
     ).scalars().all()
-    return TableListResponse(items=[_to_table_out(table) for table in rows])
+    response.headers["Cache-Control"] = "no-store"
+    include_qr_link = current_user.role in _QR_LINK_ROLES
+    return TableListResponse(
+        items=[
+            _to_table_out(table, settings=settings, include_qr_link=include_qr_link)
+            for table in rows
+        ]
+    )
 
 
 @router.post("", response_model=TableOut, status_code=status.HTTP_201_CREATED)
 async def create_table(
     body: TableCreateRequest,
+    request: Request,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableOut:
     """Create a new dining table inside the manager's tenant."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
     existing = (
         await session.execute(
             select(RestaurantTable).where(
@@ -130,7 +164,7 @@ async def create_table(
             detail="A table with this table number already exists.",
         ) from exc
 
-    return _to_table_out(table)
+    return _to_table_out(table, settings=settings, include_qr_link=True)
 
 
 @router.patch("/{table_id}", response_model=TableOut, status_code=status.HTTP_200_OK)
@@ -142,6 +176,9 @@ async def update_table(
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableOut:
     """Update table details or status (waiters may only update status) and publish changes."""
+    settings: MenuStockServiceSettings = (
+        getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
+    )
     updates = body.model_dump(exclude_unset=True)
     if current_user.role == UserRole.WAITER and (set(updates.keys()) - {"status"}):
         raise HTTPException(
@@ -188,7 +225,7 @@ async def update_table(
             },
         )
 
-    return _to_table_out(table)
+    return _to_table_out(table, settings=settings, include_qr_link=True)
 
 
 @router.get(

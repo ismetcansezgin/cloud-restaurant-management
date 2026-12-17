@@ -113,6 +113,7 @@ class TableOut(BaseModel):
     capacity: int
     status: TableStatus
     qr_version: int
+    qr_path: str | None = None
     updated_at: datetime
 
 
