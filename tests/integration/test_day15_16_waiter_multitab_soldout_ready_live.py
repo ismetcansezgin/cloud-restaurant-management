@@ -454,7 +454,10 @@ async def test_live_day15_16_two_browser_tabs_waiter_ui_sync_cdp(
         table_number = table["table_number"]
 
         port = _pick_free_port()
-        with tempfile.TemporaryDirectory(prefix="crm-waiter-2tab-cdp-") as profile_dir:
+        with tempfile.TemporaryDirectory(
+            prefix="crm-waiter-2tab-cdp-",
+            ignore_cleanup_errors=True,
+        ) as profile_dir:
             proc = await asyncio.create_subprocess_exec(
                 binary,
                 "--headless=new",
@@ -538,6 +541,8 @@ async def test_live_day15_16_two_browser_tabs_waiter_ui_sync_cdp(
                         await asyncio.gather(
                             _wait_for_selector(cdp1, connected_sel, timeout_seconds=12.0),
                             _wait_for_selector(cdp2, connected_sel, timeout_seconds=12.0),
+                        )
+                        await asyncio.gather(
                             _wait_for_selector(cdp1, empty_sel, timeout_seconds=12.0),
                             _wait_for_selector(cdp2, empty_sel, timeout_seconds=12.0),
                         )
