@@ -209,23 +209,28 @@ async def update_table(
             setattr(table, field, value)
     table.updated_at = now
     await session.flush()
+    result = _to_table_out(table, settings=settings, include_qr_link=True)
+    status_changed = table.status != previous_status
+    event_payload = {
+        "event": "table_status_changed",
+        "tenant_id": str(current_user.tenant_id),
+        "table_id": str(table.id),
+        "table_number": table.table_number,
+        "status": table.status,
+        "timestamp": now,
+    }
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
-    if table.status != previous_status and redis_client is not None:
+    if status_changed and redis_client is not None:
         await publish_event(
             redis_client,
             tables_channel(current_user.tenant_id),
-            {
-                "event": "table_status_changed",
-                "tenant_id": str(current_user.tenant_id),
-                "table_id": str(table.id),
-                "table_number": table.table_number,
-                "status": table.status,
-                "timestamp": now,
-            },
+            event_payload,
         )
 
-    return _to_table_out(table, settings=settings, include_qr_link=True)
+    return result
 
 
 @router.get(
@@ -257,7 +262,10 @@ async def get_table_qr_token(
             detail="Table not found.",
         )
 
-    return _build_qr_response(table, settings)
+    result = _build_qr_response(table, settings)
+    if hasattr(session, "commit"):
+        await session.commit()
+    return result
 
 
 @router.post(
@@ -311,4 +319,7 @@ async def rotate_table_qr_token(
         },
     )
 
-    return _build_qr_response(table, settings)
+    result = _build_qr_response(table, settings)
+    if hasattr(session, "commit"):
+        await session.commit()
+    return result
