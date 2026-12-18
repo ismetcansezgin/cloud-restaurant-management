@@ -484,10 +484,14 @@ export function applyStockUpdatedToMenu(
 
   const next = [...items];
   const current = next[index];
+  const nextIsSoldOut = event.is_sold_out || event.stock_qty <= 0;
+  const nextIsAvailable =
+    event.stock_qty > 0 ? !event.is_sold_out : current.is_available;
   next[index] = {
     ...current,
     stock_qty: event.stock_qty,
-    is_sold_out: event.is_sold_out || !current.is_available || event.stock_qty <= 0,
+    is_available: nextIsAvailable,
+    is_sold_out: nextIsSoldOut,
     updated_at: event.timestamp,
   };
   return next;
