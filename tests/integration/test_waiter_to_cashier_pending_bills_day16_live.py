@@ -187,7 +187,7 @@ async def test_day16_waiter_order_totals_appear_immediately_in_cashier_pending_b
                 json=order_1_payload,
             )
             assert order_1_res.status_code == 201, order_1_res.text
-            order_1_id = order_1_res.json()["id"]
+            order_1_id = order_1_res.json()["order_id"]
 
             # Cashier WSS receives table_status_changed (< 1s)
             ws_evt, ws_latency_ms = await _wait_for_ws_event(
@@ -249,7 +249,7 @@ async def test_day16_waiter_order_totals_appear_immediately_in_cashier_pending_b
                 json=order_1_payload,
             )
             assert replay_res.status_code == 201
-            assert replay_res.json()["id"] == order_1_id
+            assert replay_res.json()["order_id"] == order_1_id
 
             active_after_replay = await client.get(
                 f"{live_tls_base_url}/api/v1/bills/active",
@@ -293,7 +293,7 @@ async def test_day16_waiter_order_totals_appear_immediately_in_cashier_pending_b
                 },
             )
             assert order_2_res.status_code == 201, order_2_res.text
-            order_2_id = order_2_res.json()["id"]
+            order_2_id = order_2_res.json()["order_id"]
 
             expected_sub_2 = _quantize(price_a * 3 + price_b * 1)
             expected_tax_2 = _quantize(expected_sub_2 * tax_rate)

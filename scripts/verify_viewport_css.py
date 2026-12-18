@@ -659,7 +659,10 @@ async def run_live_chromium_viewport_audit(
     port = _pick_free_port()
     report: dict[str, Any] = {"binary": binary, "base_url": normalized_base, "routes": {}}
 
-    with tempfile.TemporaryDirectory(prefix="crm-viewport-cdp-") as profile_dir:
+    with tempfile.TemporaryDirectory(
+        prefix="crm-viewport-cdp-",
+        ignore_cleanup_errors=True,
+    ) as profile_dir:
         args = [
             "--headless=new",
             "--disable-gpu",
