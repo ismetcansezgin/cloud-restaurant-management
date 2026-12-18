@@ -373,11 +373,14 @@ await session.execute(
       "capacity": 4,
       "status": "awaiting_order",
       "qr_version": 1,
+      "qr_path": "/qr/eyJhbGciOiJIUzI1NiIs...",
       "updated_at": "2026-12-03T14:25:00Z"
     }
   ]
 }
 ```
+- Sorted deterministically ascending by `table_number` with `Cache-Control: no-store` so live floor-plan state and rotated QR links are never served stale.
+- `qr_path` contains a signed `/qr/<qr_token>` link matching each table's current `qr_version` for `waiter` and `manager` callers, and is `null` for `cashier` callers (preserving the §4.3 QR token RBAC boundary).
 
 #### Create Table
 `POST /api/v1/tables`  
