@@ -6,3 +6,7 @@ export {
   TablePlanGrid,
   type TablePlanGridProps,
 } from "./TablePlanGrid";
+export {
+  WaiterOrderDrawer,
+  type WaiterOrderDrawerProps,
+} from "./WaiterOrderDrawer";

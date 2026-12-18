@@ -17,6 +17,7 @@ export interface TableDetailPanelProps {
   onChangeStatus?: (table: TablePlanItem, nextStatus: TableStatus) => void;
   onRefreshBill?: () => void;
   onMarkDelivered?: (orderId: string, tableId: string) => void;
+  onOpenOrderDrawer?: (table: TablePlanItem) => void;
 }
 
 const STATUS_ACTIONS: readonly { status: TableStatus; label: string }[] = [
@@ -39,6 +40,7 @@ export function TableDetailPanel({
   onChangeStatus,
   onRefreshBill,
   onMarkDelivered,
+  onOpenOrderDrawer,
 }: TableDetailPanelProps) {
   if (!table) {
     return (
@@ -83,6 +85,18 @@ export function TableDetailPanel({
         </div>
         <TableStatusBadge status={table.status} />
       </div>
+
+      {onOpenOrderDrawer && (
+        <button
+          type="button"
+          onClick={() => onOpenOrderDrawer(table)}
+          className="min-h-[42px] w-full rounded-lg bg-brand-primary px-3 py-2 text-xs font-bold text-brand-contrast transition-opacity hover:opacity-95"
+        >
+          {table.status === "empty"
+            ? "New Table Order"
+            : "Add Items to Table Order"}
+        </button>
+      )}
 
       <div>
         <p className="text-xs font-semibold text-ink-secondary">
@@ -280,10 +294,6 @@ export function TableDetailPanel({
           </p>
         )}
       </div>
-
-      <p className="text-[11px] text-ink-secondary">
-        Order entry &amp; sold-out guard drawer connect in Day 16 (`FR-1`).
-      </p>
     </aside>
   );
 }
