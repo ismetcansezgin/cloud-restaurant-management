@@ -21,6 +21,7 @@ import type { TableStatus } from "@/types/api";
 export interface TablePlanGridProps {
   tables: readonly TablePlanItem[];
   selectedTableId?: string | null;
+  updatingTableId?: string | null;
   isLoading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -43,6 +44,7 @@ export interface TablePlanGridProps {
 export function TablePlanGrid({
   tables,
   selectedTableId = null,
+  updatingTableId = null,
   isLoading = false,
   error = null,
   onRetry,
@@ -201,11 +203,12 @@ export function TablePlanGrid({
         <div
           role="list"
           aria-label="Restaurant floor plan tables"
-          className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4"
+          className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
         >
           {visibleTables.map((table) => {
             const meta = TABLE_STATUS_META[table.status];
             const isSelected = selectedTableId === table.id;
+            const isUpdating = updatingTableId === table.id;
             const showSeatAction =
               Boolean(onQuickStatusChange) && table.status === "empty";
 
@@ -297,10 +300,11 @@ export function TablePlanGrid({
                   <div className="border-t border-current/15 bg-white/40 px-4 py-2 dark:bg-slate-950/30">
                     <button
                       type="button"
+                      disabled={isUpdating}
                       onClick={() => onQuickStatusChange?.(table, "occupied")}
-                      className="w-full rounded-md border border-current/25 bg-white/80 px-2.5 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-900"
+                      className="min-h-[38px] w-full rounded-md border border-current/25 bg-white/80 px-2.5 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900/80 dark:hover:bg-slate-900"
                     >
-                      Seat Guests
+                      {isUpdating ? "Updating..." : "Seat Guests"}
                     </button>
                   </div>
                 )}

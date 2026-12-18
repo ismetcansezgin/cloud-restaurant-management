@@ -4,8 +4,10 @@ import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
 import { QrMobileMenuLayout } from "@/components/qr";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
 import { Badge, EmptyState, useToast } from "@/components/ui";
-import { TablePlanGrid } from "@/components/waiter";
+import { TableDetailPanel, TablePlanGrid } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
+import { useRealtime } from "@/context/RealtimeContext";
+import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
 import { ENV } from "@/lib/env";
 import {
   createKdsAudioAlert,
@@ -29,15 +31,11 @@ import {
   updateQrCartItemQuantity,
   type QrCartItem,
 } from "@/lib/qrCart";
-import {
-  PREVIEW_TABLES,
-  type TablePlanItem,
-} from "@/lib/tablePlan";
+import { PREVIEW_TABLES } from "@/lib/tablePlan";
 import type {
   KdsOrderDto,
   NewOrderEvent,
   QrMenuItemDto,
-  TableStatus,
 } from "@/types/api";
 
 interface PortalShellCardProps {
@@ -96,42 +94,38 @@ function PortalShellCard({
 }
 
 export function WaiterView() {
-  const [tables, setTables] = useState<TablePlanItem[]>(() => [
-    ...PREVIEW_TABLES,
-  ]);
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(
-    PREVIEW_TABLES[4]?.id ?? null,
-  );
-  const [hasPreviewEdits, setHasPreviewEdits] = useState(false);
+  const realtime = useRealtime();
+  const {
+    mode,
+    tables,
+    selectedTableId,
+    selectedTable,
+    selectedBillPreview,
+    isBillPreviewLoading,
+    readyAlerts,
+    isLoading,
+    isRefreshing,
+    updatingTableId,
+    deliveringOrderId,
+    error,
+    lastSyncedAt,
+    setSelectedTableId,
+    refreshFloorPlan,
+    refreshSelectedBill,
+    updateTableStatus,
+    markOrderDelivered,
+    dismissReadyAlert,
+    enterPreviewMode,
+    exitPreviewMode,
+  } = useWaiterFloorPlan();
 
-  const selectedTable = useMemo(
-    () => tables.find((table) => table.id === selectedTableId) ?? null,
-    [tables, selectedTableId],
-  );
-
-  const handleQuickStatusChange = (
-    table: TablePlanItem,
-    nextStatus: TableStatus,
-  ) => {
-    setTables((prev) =>
-      prev.map((item) =>
-        item.id === table.id
-          ? {
-              ...item,
-              status: nextStatus,
-              updated_at: new Date().toISOString(),
-            }
-          : item,
-      ),
-    );
-    setSelectedTableId(table.id);
-    setHasPreviewEdits(true);
-  };
-
-  const handleResetPreview = () => {
-    setTables([...PREVIEW_TABLES]);
-    setHasPreviewEdits(false);
-  };
+  const syncedTimeLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
 
   return (
     <PortalShellCard
@@ -139,45 +133,149 @@ export function WaiterView() {
       route="/waiter"
       roles="waiter, manager"
       requirements="US-1, FR-1, FR-5, NFR-7, NFR-8"
-      description="Live color-coded table grid (Green Empty, Blue Occupied, Yellow Awaiting Order) ready for API & WebSocket binding."
+      description="Live color-coded table grid (Green Empty, Blue Occupied, Yellow Awaiting Order) synchronized across tablets via WebSocket."
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-subtle bg-surface-muted/70 px-4 py-3 text-xs">
-          {selectedTable ? (
-            <div className="flex flex-wrap items-center gap-2.5 text-ink-secondary">
-              <span className="font-semibold text-ink-primary">
-                Selected: {selectedTable.name} (#{selectedTable.table_number})
-              </span>
-              <TableStatusBadge status={selectedTable.status} />
-              <span>· {selectedTable.capacity} seats</span>
-              <span className="hidden sm:inline">
-                · Ready for Day 15 GET /api/v1/tables &amp; WS sync
-              </span>
-            </div>
-          ) : (
-            <span className="text-ink-secondary">
-              Tap a table card to inspect its live floor status and prepare an
-              order.
-            </span>
-          )}
-
-          {hasPreviewEdits && (
-            <button
-              type="button"
-              onClick={handleResetPreview}
-              className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+        <div
+          data-testid="waiter-sync-toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-subtle bg-surface-muted/70 px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
+            <Badge
+              variant={mode === "live" ? "info" : "warning"}
+              size="sm"
+              dot
             >
-              Reset Preview
-            </button>
-          )}
+              {mode === "live" ? "Live API + WS" : "Offline Preview"}
+            </Badge>
+            <Badge
+              variant={realtime.isConnected ? "success" : "neutral"}
+              size="sm"
+            >
+              WS: {realtime.status}
+            </Badge>
+            {syncedTimeLabel && (
+              <span>Synced: {syncedTimeLabel}</span>
+            )}
+            <span className="sr-only" data-preview-seed-count={PREVIEW_TABLES.length}>
+              {PREVIEW_TABLES.length}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {mode === "live" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void refreshFloorPlan()}
+                  disabled={isRefreshing || isLoading}
+                  className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                >
+                  {isRefreshing ? "Syncing..." : "Refresh Floor Plan"}
+                </button>
+                {error && (
+                  <button
+                    type="button"
+                    onClick={enterPreviewMode}
+                    className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                  >
+                    Load Offline Preview
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={exitPreviewMode}
+                className="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-semibold text-brand-contrast hover:opacity-95"
+              >
+                Back to Live API
+              </button>
+            )}
+          </div>
         </div>
 
-        <TablePlanGrid
-          tables={tables}
-          selectedTableId={selectedTableId}
-          onSelectTable={(table) => setSelectedTableId(table.id)}
-          onQuickStatusChange={handleQuickStatusChange}
-        />
+        {readyAlerts.length > 0 && (
+          <div className="space-y-2" aria-live="polite">
+            {readyAlerts.map((alert) => (
+              <div
+                key={alert.order_id}
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-100"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="success" size="sm" dot>
+                    Ready
+                  </Badge>
+                  <span className="font-semibold">
+                    Table {alert.table_number} ({alert.table_name}) order is Ready
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTableId(alert.table_id)}
+                    className="rounded-md border border-emerald-400/60 bg-white/80 px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-white dark:bg-slate-900/70 dark:text-emerald-100"
+                  >
+                    Inspect Table
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deliveringOrderId === alert.order_id}
+                    onClick={() =>
+                      void markOrderDelivered(alert.order_id, alert.table_id)
+                    }
+                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {deliveringOrderId === alert.order_id
+                      ? "Delivering..."
+                      : "Mark Delivered"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      dismissReadyAlert(alert.order_id, alert.table_id)
+                    }
+                    className="rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <TablePlanGrid
+            tables={tables}
+            selectedTableId={selectedTableId}
+            updatingTableId={updatingTableId}
+            isLoading={mode === "live" && isLoading}
+            error={mode === "live" ? error : null}
+            onRetry={() => void refreshFloorPlan()}
+            onSelectTable={(table) => setSelectedTableId(table.id)}
+            onQuickStatusChange={(table, nextStatus) => {
+              void updateTableStatus(table, nextStatus);
+            }}
+          />
+
+          <TableDetailPanel
+            table={selectedTable}
+            billPreview={selectedBillPreview}
+            isBillLoading={isBillPreviewLoading}
+            isUpdatingStatus={updatingTableId === selectedTable?.id}
+            deliveringOrderId={deliveringOrderId}
+            isPreviewMode={mode === "preview"}
+            onChangeStatus={(table, nextStatus) => {
+              void updateTableStatus(table, nextStatus);
+            }}
+            onRefreshBill={() => void refreshSelectedBill()}
+            onMarkDelivered={(orderId, tableId) => {
+              void markOrderDelivered(orderId, tableId);
+            }}
+          />
+        </div>
       </div>
     </PortalShellCard>
   );

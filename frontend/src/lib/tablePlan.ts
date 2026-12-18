@@ -1,4 +1,9 @@
 import type {
+  ActiveTableBillSummary,
+  NewOrderEvent,
+  OrderReadyEvent,
+  SnapshotTableDto,
+  TableBillPreviewResponse,
   TableDto,
   TableStatus,
   TableStatusChangedEvent,
@@ -341,4 +346,249 @@ export function formatTableCurrency(
   const trimmedAmount = amount.trim() || "0.00";
   const trimmedCurrency = currency.trim() || "TRY";
   return `${trimmedAmount} ${trimmedCurrency}`;
+}
+
+export interface MergeTablesOptions {
+  snapshotTables?: readonly SnapshotTableDto[] | null;
+  activeBills?: readonly ActiveTableBillSummary[] | null;
+  billPreviews?: Readonly<Record<string, TableBillPreviewResponse | null | undefined>> | null;
+}
+
+/**
+ * Merge `/api/v1/tables` rows with optional snapshot order counts, active bill summaries,
+ * and cached itemized bill previews, returning sorted `TablePlanItem` cards.
+ */
+export function mergeTablesWithSnapshotAndBills(
+  tables: readonly TableDto[],
+  options: MergeTablesOptions = {},
+): TablePlanItem[] {
+  const snapshotMap = new Map<string, SnapshotTableDto>();
+  for (const row of options.snapshotTables ?? []) {
+    snapshotMap.set(row.id, row);
+  }
+
+  const activeBillMap = new Map<string, ActiveTableBillSummary>();
+  for (const bill of options.activeBills ?? []) {
+    activeBillMap.set(bill.table_id, bill);
+  }
+
+  const billPreviews = options.billPreviews ?? null;
+
+  const merged = tables.map((table): TablePlanItem => {
+    const snapshot = snapshotMap.get(table.id);
+    const activeBill = activeBillMap.get(table.id);
+    const preview = billPreviews?.[table.id] ?? null;
+
+    let billSummary: TableBillSummaryHint | null = null;
+    if (preview && preview.orders.length > 0) {
+      billSummary = {
+        grand_total: preview.grand_total,
+        currency: preview.currency,
+        open_order_count: preview.orders.length,
+        unready_order_count: preview.blocking_orders.length,
+      };
+    } else if (activeBill && activeBill.open_order_count > 0) {
+      billSummary = {
+        grand_total: activeBill.grand_total,
+        currency: activeBill.currency,
+        open_order_count: activeBill.open_order_count,
+        unready_order_count: activeBill.unready_order_count,
+      };
+    } else if (snapshot && snapshot.active_order_count > 0) {
+      billSummary = {
+        grand_total: "0.00",
+        currency: "TRY",
+        open_order_count: snapshot.active_order_count,
+        unready_order_count: snapshot.unready_order_count,
+      };
+    }
+
+    if (
+      table.status === "empty" &&
+      (!billSummary || (billSummary.open_order_count ?? 0) === 0)
+    ) {
+      billSummary = null;
+    }
+
+    const previewReady = Boolean(
+      preview?.orders.some((order) => order.status === "ready"),
+    );
+    const snapshotReady = Boolean(snapshot && snapshot.ready_order_count > 0);
+    const hasReadyAlert =
+      previewReady || (table.status !== "empty" && snapshotReady);
+
+    return {
+      ...table,
+      billSummary,
+      hasReadyAlert,
+    };
+  });
+
+  return sortTablesByNumber(merged);
+}
+
+/**
+ * Apply a live `table_status_changed` WebSocket event to `TablePlanItem` state;
+ * clears `billSummary` and `hasReadyAlert` when a table resets to `empty`.
+ */
+export function applyLiveTableStatusEvent(
+  tables: readonly TablePlanItem[],
+  event: TableStatusChangedEvent,
+): TablePlanItem[] {
+  const index = tables.findIndex((table) => table.id === event.table_id);
+  if (index === -1) {
+    return tables as TablePlanItem[];
+  }
+
+  const current = tables[index];
+  const next = [...tables];
+  next[index] = {
+    ...current,
+    status: event.status,
+    updated_at: event.timestamp,
+    billSummary: event.status === "empty" ? null : current.billSummary,
+    hasReadyAlert: event.status === "empty" ? false : current.hasReadyAlert,
+  };
+  return next;
+}
+
+/**
+ * Reflect a `new_order` WebSocket event immediately on the matching floor plan table (`Yellow`).
+ */
+export function applyLiveNewOrderToTables(
+  tables: readonly TablePlanItem[],
+  event: NewOrderEvent,
+): TablePlanItem[] {
+  const index = tables.findIndex((table) => table.id === event.table_id);
+  if (index === -1) {
+    return tables as TablePlanItem[];
+  }
+
+  const current = tables[index];
+  const prevBill = current.billSummary;
+  const nextBill: TableBillSummaryHint | null | undefined = prevBill
+    ? {
+        ...prevBill,
+        open_order_count: (prevBill.open_order_count ?? 0) + 1,
+        unready_order_count: (prevBill.unready_order_count ?? 0) + 1,
+      }
+    : {
+        grand_total: "0.00",
+        currency: "TRY",
+        open_order_count: 1,
+        unready_order_count: 1,
+      };
+
+  const next = [...tables];
+  next[index] = {
+    ...current,
+    status: "awaiting_order",
+    updated_at: event.created_at,
+    billSummary: nextBill,
+  };
+  return next;
+}
+
+/**
+ * Flag the matching floor plan table when a kitchen ticket emits `order_ready`.
+ */
+export function applyLiveOrderReadyToTables(
+  tables: readonly TablePlanItem[],
+  event: OrderReadyEvent,
+): TablePlanItem[] {
+  const index = tables.findIndex((table) => table.id === event.table_id);
+  if (index === -1) {
+    return tables as TablePlanItem[];
+  }
+
+  const current = tables[index];
+  const prevBill = current.billSummary;
+  const nextBill = prevBill
+    ? {
+        ...prevBill,
+        unready_order_count: Math.max(0, (prevBill.unready_order_count ?? 0) - 1),
+      }
+    : prevBill;
+
+  const next = [...tables];
+  next[index] = {
+    ...current,
+    hasReadyAlert: true,
+    updated_at: event.timestamp,
+    billSummary: nextBill,
+  };
+  return next;
+}
+
+/**
+ * Update a floor plan table's live status, active bill preview total, and Ready alert flag
+ * from `GET /api/v1/bills/table/{table_id}`.
+ */
+export function applyTableBillPreview(
+  tables: readonly TablePlanItem[],
+  preview: TableBillPreviewResponse,
+): TablePlanItem[] {
+  const index = tables.findIndex((table) => table.id === preview.table_id);
+  if (index === -1) {
+    return tables as TablePlanItem[];
+  }
+
+  const current = tables[index];
+  const nextBillSummary: TableBillSummaryHint | null =
+    preview.orders.length > 0
+      ? {
+          grand_total: preview.grand_total,
+          currency: preview.currency,
+          open_order_count: preview.orders.length,
+          unready_order_count: preview.blocking_orders.length,
+        }
+      : null;
+
+  const hasReadyAlert = preview.orders.some(
+    (order) => order.status === "ready",
+  );
+
+  const next = [...tables];
+  next[index] = {
+    ...current,
+    status: preview.table_status,
+    billSummary: nextBillSummary,
+    hasReadyAlert,
+  };
+  return next;
+}
+
+/**
+ * Clear the Ready badge on a table after all ready orders have been delivered/dismissed.
+ */
+export function clearTableReadyAlert(
+  tables: readonly TablePlanItem[],
+  tableId: string,
+): TablePlanItem[] {
+  const index = tables.findIndex((table) => table.id === tableId);
+  if (index === -1 || !tables[index].hasReadyAlert) {
+    return tables as TablePlanItem[];
+  }
+
+  const next = [...tables];
+  next[index] = {
+    ...tables[index],
+    hasReadyAlert: false,
+  };
+  return next;
+}
+
+/**
+ * Return IDs of non-empty tables (or tables with open orders) needing active bill previews.
+ */
+export function getBillPreviewFetchTargetIds(
+  tables: readonly TablePlanItem[],
+): string[] {
+  return tables
+    .filter(
+      (table) =>
+        table.status !== "empty" ||
+        (table.billSummary?.open_order_count ?? 0) > 0,
+    )
+    .map((table) => table.id);
 }

@@ -604,3 +604,54 @@ export interface UnreadyOrdersErrorPayload {
   blocking_order_ids: string[];
   blocking_orders: BlockingOrder[];
 }
+
+// ---------------------------------------------------------------------------
+// §7 Realtime Snapshot Resync (`GET /api/v1/orders/snapshot`)
+// ---------------------------------------------------------------------------
+
+export interface SnapshotTableDto {
+  id: string;
+  table_number: number;
+  name: string;
+  capacity: number;
+  status: TableStatus;
+  qr_version: number;
+  active_order_count: number;
+  ready_order_count: number;
+  unready_order_count: number;
+  updated_at: string;
+}
+
+export interface SnapshotMenuItemDto {
+  id: string;
+  name: string;
+  category: string;
+  description: string | null;
+  price: string;
+  stock_qty: number;
+  is_available: boolean;
+  is_sold_out: boolean;
+  updated_at: string;
+}
+
+export interface SnapshotOrderDto {
+  order_id: string;
+  table_id: string;
+  table_number: number;
+  table_name: string;
+  source: OrderSource;
+  status: OrderStatus;
+  items: KdsOrderItemDto[];
+  created_at: string;
+}
+
+export interface RealtimeSnapshotResponse {
+  tenant_id: string;
+  role: UserRole;
+  channels: WsChannel[];
+  synced_at: string;
+  tables: SnapshotTableDto[];
+  menu_items: SnapshotMenuItemDto[];
+  kds_orders: SnapshotOrderDto[];
+  ready_orders: SnapshotOrderDto[];
+}
