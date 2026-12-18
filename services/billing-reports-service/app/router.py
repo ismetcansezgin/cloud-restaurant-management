@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -164,10 +164,12 @@ def _build_order_snapshots(
 )
 async def list_active_table_bills(
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_active_bills_role)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> ActiveBillsResponse:
     """List all tenant tables that currently have open unpaid orders (FR-2, /cashier)."""
+    response.headers["Cache-Control"] = "no-store"
     settings: BillingReportsServiceSettings = (
         getattr(request.app.state, "settings", None) or BillingReportsServiceSettings()
     )
@@ -243,6 +245,7 @@ async def list_active_table_bills(
     status_code=status.HTTP_200_OK,
 )
 async def list_bill_history(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_active_bills_role)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
     from_raw: Annotated[str | None, Query(alias="from")] = None,
@@ -251,6 +254,7 @@ async def list_bill_history(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BillHistoryResponse:
     """List closed bills for the authenticated tenant with optional UTC date filters (FR-2)."""
+    response.headers["Cache-Control"] = "no-store"
     date_from = parse_iso_date_param(from_raw, field_name="from")
     date_to = parse_iso_date_param(to_raw, field_name="to")
     if date_from is not None and date_to is not None and date_from > date_to:
@@ -310,10 +314,12 @@ async def list_bill_history(
 async def preview_table_bill(
     table_id: UUID,
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_bill_preview_role)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableBillPreviewResponse:
     """Preview the live unpaid itemized digital check for a tenant table (FR-2)."""
+    response.headers["Cache-Control"] = "no-store"
     settings: BillingReportsServiceSettings = (
         getattr(request.app.state, "settings", None) or BillingReportsServiceSettings()
     )
