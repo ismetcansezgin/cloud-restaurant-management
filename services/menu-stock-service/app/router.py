@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,12 +66,14 @@ async def _get_tenant_currency(
 @router.get("", response_model=MenuListResponse, status_code=status.HTTP_200_OK)
 async def list_menu_items(
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
     category: Annotated[str | None, Query()] = None,
     available_only: Annotated[bool, Query()] = False,
 ) -> MenuListResponse:
     """List tenant menu items using Redis cache (`tenant:{id}:menu`) with optional filters."""
+    response.headers["Cache-Control"] = "no-store"
     settings: MenuStockServiceSettings = (
         getattr(request.app.state, "settings", None) or MenuStockServiceSettings()
     )
@@ -148,12 +150,15 @@ async def create_menu_item(
     )
     session.add(item)
     await session.flush()
+    result = MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:
         await invalidate_menu_cache(redis_client, current_user.tenant_id)
 
-    return MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+    return result
 
 
 @router.patch("/{item_id}", response_model=MenuItemOut, status_code=status.HTTP_200_OK)
@@ -183,10 +188,12 @@ async def update_menu_item(
             detail="Menu item not found.",
         )
 
+    previous_is_available = item.is_available
     updates = body.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(item, field, value)
-    item.updated_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    item.updated_at = now
     await session.flush()
 
     currency = await _get_tenant_currency(
@@ -194,12 +201,30 @@ async def update_menu_item(
         current_user.tenant_id,
         settings.default_currency,
     )
+    result = MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+    availability_changed = item.is_available != previous_is_available
+    stock_event = {
+        "event": "stock_updated",
+        "tenant_id": str(current_user.tenant_id),
+        "menu_item_id": str(item.id),
+        "stock_qty": item.stock_qty,
+        "is_sold_out": item.stock_qty <= 0 or not item.is_available,
+        "timestamp": now,
+    }
+    if hasattr(session, "commit"):
+        await session.commit()
 
     redis_client = getattr(request.app.state, "redis", None)
     if redis_client is not None:
         await invalidate_menu_cache(redis_client, current_user.tenant_id)
+        if availability_changed and callable(getattr(redis_client, "publish", None)):
+            await publish_event(
+                redis_client,
+                tables_channel(current_user.tenant_id),
+                stock_event,
+            )
 
-    return MenuItemOut.model_validate(_serialize_menu_item(item, currency))
+    return result
 
 
 @router.patch(
@@ -268,23 +293,7 @@ async def update_menu_item_stock(
     )
 
     is_sold_out = item.stock_qty <= 0 or not item.is_available
-    redis_client = getattr(request.app.state, "redis", None)
-    if redis_client is not None:
-        await invalidate_menu_cache(redis_client, current_user.tenant_id)
-        await publish_event(
-            redis_client,
-            tables_channel(current_user.tenant_id),
-            {
-                "event": "stock_updated",
-                "tenant_id": str(current_user.tenant_id),
-                "menu_item_id": str(item.id),
-                "stock_qty": item.stock_qty,
-                "is_sold_out": is_sold_out,
-                "timestamp": now,
-            },
-        )
-
-    return MenuItemStockOut(
+    result = MenuItemStockOut(
         id=item.id,
         name=item.name,
         stock_qty=item.stock_qty,
@@ -292,3 +301,25 @@ async def update_menu_item_stock(
         is_sold_out=is_sold_out,
         updated_at=now,
     )
+    stock_event = {
+        "event": "stock_updated",
+        "tenant_id": str(current_user.tenant_id),
+        "menu_item_id": str(item.id),
+        "stock_qty": item.stock_qty,
+        "is_sold_out": is_sold_out,
+        "timestamp": now,
+    }
+    await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        await invalidate_menu_cache(redis_client, current_user.tenant_id)
+        await publish_event(
+            redis_client,
+            tables_channel(current_user.tenant_id),
+            stock_event,
+        )
+
+    return result

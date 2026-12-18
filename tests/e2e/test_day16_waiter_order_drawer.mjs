@@ -145,6 +145,48 @@ test("stock_updated live events, HTTP 400 sold-out recovery, cart conflict detec
   menu = markMenuItemSoldOutById(menu, ayran.id, "2026-12-18T14:05:00Z");
   assert.equal(menu.find((m) => m.id === ayran.id)?.is_sold_out, true);
 
+  // Restock 0 -> 5 clears sold-out state and removes cart conflict
+  menu = applyStockUpdatedToMenu(menu, {
+    event: "stock_updated",
+    tenant_id: "t-1",
+    menu_item_id: adana.id,
+    stock_qty: 5,
+    is_sold_out: false,
+    timestamp: "2026-12-18T14:06:00Z",
+  });
+  const restockedAdana = menu.find((m) => m.id === adana.id);
+  assert.ok(restockedAdana);
+  assert.equal(restockedAdana.stock_qty, 5);
+  assert.equal(restockedAdana.is_sold_out, false);
+  assert.equal(findCartSoldOutConflicts(session, menu).length, 0);
+
+  // Manager toggling is_available: false -> true with positive stock_qty
+  menu = applyStockUpdatedToMenu(menu, {
+    event: "stock_updated",
+    tenant_id: "t-1",
+    menu_item_id: adana.id,
+    stock_qty: 5,
+    is_sold_out: true,
+    timestamp: "2026-12-18T14:07:00Z",
+  });
+  const disabledAdana = menu.find((m) => m.id === adana.id);
+  assert.ok(disabledAdana);
+  assert.equal(disabledAdana.is_available, false);
+  assert.equal(disabledAdana.is_sold_out, true);
+
+  menu = applyStockUpdatedToMenu(menu, {
+    event: "stock_updated",
+    tenant_id: "t-1",
+    menu_item_id: adana.id,
+    stock_qty: 5,
+    is_sold_out: false,
+    timestamp: "2026-12-18T14:08:00Z",
+  });
+  const reenabledAdana = menu.find((m) => m.id === adana.id);
+  assert.ok(reenabledAdana);
+  assert.equal(reenabledAdana.is_available, true);
+  assert.equal(reenabledAdana.is_sold_out, false);
+
   assert.equal(formatTableReadyBannerText(5), "Table 5 order is Ready");
   assert.equal(WAITER_ORDER_CONFIRMED_MESSAGE, "Order sent to kitchen");
 });
