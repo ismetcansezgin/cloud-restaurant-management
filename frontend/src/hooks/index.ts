@@ -3,3 +3,9 @@ export {
   type UseWebSocketOptions,
   type UseWebSocketResult,
 } from "./useWebSocket";
+export {
+  useWaiterFloorPlan,
+  type UseWaiterFloorPlanResult,
+  type WaiterFloorPlanMode,
+  type WaiterReadyAlert,
+} from "./useWaiterFloorPlan";
