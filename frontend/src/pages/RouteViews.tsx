@@ -4,10 +4,15 @@ import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
 import { QrMobileMenuLayout } from "@/components/qr";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
 import { Badge, EmptyState, useToast } from "@/components/ui";
-import { TableDetailPanel, TablePlanGrid } from "@/components/waiter";
+import {
+  TableDetailPanel,
+  TablePlanGrid,
+  WaiterOrderDrawer,
+} from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
+import { useWaiterOrderDrawer } from "@/hooks/useWaiterOrderDrawer";
 import { ENV } from "@/lib/env";
 import {
   createKdsAudioAlert,
@@ -32,6 +37,7 @@ import {
   type QrCartItem,
 } from "@/lib/qrCart";
 import { PREVIEW_TABLES } from "@/lib/tablePlan";
+import { formatTableReadyBannerText } from "@/lib/waiterOrder";
 import type {
   KdsOrderDto,
   NewOrderEvent,
@@ -119,6 +125,22 @@ export function WaiterView() {
     exitPreviewMode,
   } = useWaiterFloorPlan();
 
+  const orderDrawer = useWaiterOrderDrawer({
+    mode,
+    onOrderSubmitted: (order) => {
+      setSelectedTableId(order.table_id);
+      if (mode === "preview") {
+        const matched = tables.find((t) => t.id === order.table_id);
+        if (matched && matched.status !== "awaiting_order") {
+          void updateTableStatus(matched, "awaiting_order");
+        }
+      } else {
+        void refreshFloorPlan({ silent: true });
+        void refreshSelectedBill();
+      }
+    },
+  });
+
   const syncedTimeLabel = lastSyncedAt
     ? new Date(lastSyncedAt).toLocaleTimeString([], {
         hour: "2-digit",
@@ -132,8 +154,8 @@ export function WaiterView() {
       title="Waiter Tablet Floor Plan"
       route="/waiter"
       roles="waiter, manager"
-      requirements="US-1, FR-1, FR-5, NFR-7, NFR-8"
-      description="Live color-coded table grid (Green Empty, Blue Occupied, Yellow Awaiting Order) synchronized across tablets via WebSocket."
+      requirements="US-1, FR-1, FR-5, FR-6, NFR-7, NFR-8"
+      description="Live color-coded table grid (Green Empty, Blue Occupied, Yellow Awaiting Order) with idempotent order entry and live stock/ready sync."
     >
       <div className="space-y-4">
         <div
@@ -163,6 +185,15 @@ export function WaiterView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {selectedTable && (
+              <button
+                type="button"
+                onClick={() => orderDrawer.openDrawer(selectedTable)}
+                className="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-semibold text-brand-contrast hover:opacity-95"
+              >
+                New Order · T{selectedTable.table_number}
+              </button>
+            )}
             {mode === "live" ? (
               <>
                 <button
@@ -195,12 +226,41 @@ export function WaiterView() {
           </div>
         </div>
 
+        {orderDrawer.lastConfirmation && (
+          <div
+            role="status"
+            data-testid="waiter-order-confirmation"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-300 bg-blue-50 px-4 py-2.5 text-xs text-blue-950 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-100"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="info" size="sm" dot>
+                Sent
+              </Badge>
+              <span className="font-semibold">
+                {orderDrawer.lastConfirmation.message}
+              </span>
+              <span className="opacity-85">
+                · Table {orderDrawer.lastConfirmation.tableNumber} (
+                {orderDrawer.lastConfirmation.tableName})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={orderDrawer.dismissConfirmation}
+              className="rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {readyAlerts.length > 0 && (
           <div className="space-y-2" aria-live="polite">
             {readyAlerts.map((alert) => (
               <div
                 key={alert.order_id}
                 role="status"
+                data-testid="waiter-ready-banner"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-100"
               >
                 <div className="flex flex-wrap items-center gap-2">
@@ -208,8 +268,9 @@ export function WaiterView() {
                     Ready
                   </Badge>
                   <span className="font-semibold">
-                    Table {alert.table_number} ({alert.table_name}) order is Ready
+                    {formatTableReadyBannerText(alert.table_number)}
                   </span>
+                  <span className="opacity-80">({alert.table_name})</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -246,7 +307,7 @@ export function WaiterView() {
           </div>
         )}
 
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="space-y-5">
           <TablePlanGrid
             tables={tables}
             selectedTableId={selectedTableId}
@@ -257,6 +318,10 @@ export function WaiterView() {
             onSelectTable={(table) => setSelectedTableId(table.id)}
             onQuickStatusChange={(table, nextStatus) => {
               void updateTableStatus(table, nextStatus);
+            }}
+            onTakeOrder={(table) => {
+              setSelectedTableId(table.id);
+              orderDrawer.openDrawer(table);
             }}
           />
 
@@ -274,8 +339,32 @@ export function WaiterView() {
             onMarkDelivered={(orderId, tableId) => {
               void markOrderDelivered(orderId, tableId);
             }}
+            onOpenOrderDrawer={(table) => orderDrawer.openDrawer(table)}
           />
         </div>
+
+        <WaiterOrderDrawer
+          table={orderDrawer.drawerTable}
+          isOpen={orderDrawer.isOpen}
+          menuItems={orderDrawer.menuItems}
+          isMenuLoading={orderDrawer.isMenuLoading}
+          menuError={orderDrawer.menuError}
+          cartSession={orderDrawer.cartSession}
+          cartSummary={orderDrawer.cartSummary}
+          soldOutConflicts={orderDrawer.soldOutConflicts}
+          cartFeedback={orderDrawer.cartFeedback}
+          isSubmitting={orderDrawer.isSubmitting}
+          submitError={orderDrawer.submitError}
+          isPreviewMode={mode === "preview"}
+          onClose={orderDrawer.closeDrawer}
+          onRefreshMenu={() => void orderDrawer.refreshMenu()}
+          onAddMenuItem={orderDrawer.addMenuItem}
+          onUpdateQuantity={orderDrawer.updateItemQuantity}
+          onUpdateNotes={orderDrawer.updateItemNotes}
+          onRemoveItem={orderDrawer.removeItem}
+          onClearCart={orderDrawer.clearCart}
+          onSubmitOrder={() => void orderDrawer.submitOrder()}
+        />
       </div>
     </PortalShellCard>
   );

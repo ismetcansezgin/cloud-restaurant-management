@@ -9,3 +9,9 @@ export {
   type WaiterFloorPlanMode,
   type WaiterReadyAlert,
 } from "./useWaiterFloorPlan";
+export {
+  useWaiterOrderDrawer,
+  type UseWaiterOrderDrawerOptions,
+  type UseWaiterOrderDrawerResult,
+  type WaiterOrderConfirmation,
+} from "./useWaiterOrderDrawer";

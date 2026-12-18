@@ -27,6 +27,7 @@ export interface TablePlanGridProps {
   onRetry?: () => void;
   onSelectTable?: (table: TablePlanItem) => void;
   onQuickStatusChange?: (table: TablePlanItem, nextStatus: TableStatus) => void;
+  onTakeOrder?: (table: TablePlanItem) => void;
   statusFilter?: TableStatusFilter;
   onStatusFilterChange?: (filter: TableStatusFilter) => void;
   searchQuery?: string;
@@ -50,6 +51,7 @@ export function TablePlanGrid({
   onRetry,
   onSelectTable,
   onQuickStatusChange,
+  onTakeOrder,
   statusFilter: controlledStatusFilter,
   onStatusFilterChange,
   searchQuery: controlledSearchQuery,
@@ -203,7 +205,7 @@ export function TablePlanGrid({
         <div
           role="list"
           aria-label="Restaurant floor plan tables"
-          className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
+          className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4"
         >
           {visibleTables.map((table) => {
             const meta = TABLE_STATUS_META[table.status];
@@ -211,6 +213,7 @@ export function TablePlanGrid({
             const isUpdating = updatingTableId === table.id;
             const showSeatAction =
               Boolean(onQuickStatusChange) && table.status === "empty";
+            const showOrderAction = Boolean(onTakeOrder);
 
             return (
               <div
@@ -296,16 +299,27 @@ export function TablePlanGrid({
                   )}
                 </button>
 
-                {showSeatAction && (
-                  <div className="border-t border-current/15 bg-white/40 px-4 py-2 dark:bg-slate-950/30">
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() => onQuickStatusChange?.(table, "occupied")}
-                      className="min-h-[38px] w-full rounded-md border border-current/25 bg-white/80 px-2.5 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900/80 dark:hover:bg-slate-900"
-                    >
-                      {isUpdating ? "Updating..." : "Seat Guests"}
-                    </button>
+                {(showSeatAction || showOrderAction) && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-current/15 bg-white/40 px-3 py-2 dark:bg-slate-950/30">
+                    {showSeatAction && (
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() => onQuickStatusChange?.(table, "occupied")}
+                        className="min-h-[38px] flex-1 rounded-md border border-current/25 bg-white/80 px-2 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900/80 dark:hover:bg-slate-900"
+                      >
+                        {isUpdating ? "Updating..." : "Seat Guests"}
+                      </button>
+                    )}
+                    {showOrderAction && (
+                      <button
+                        type="button"
+                        onClick={() => onTakeOrder?.(table)}
+                        className="min-h-[38px] flex-1 rounded-md bg-brand-primary px-2 py-1 text-xs font-semibold text-brand-contrast transition-opacity hover:opacity-95"
+                      >
+                        {table.status === "empty" ? "Take Order" : "Add Order"}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
