@@ -96,7 +96,7 @@ async def test_day16_waiter_order_totals_appear_immediately_in_cashier_pending_b
             ("chef", "bistro-istanbul", "chef@bistro.local"),
             ("cashier", "bistro-istanbul", "cashier@bistro.local"),
             ("manager", "bistro-istanbul", "manager@bistro.local"),
-            ("tenant_b_cashier", "aegean-grill", "cashier@aegean.local"),
+            ("tenant_b_cashier", "aegean-kitchen", "cashier@aegean.local"),
         ):
             res = await client.post(
                 f"{live_tls_base_url}/api/v1/auth/login",
