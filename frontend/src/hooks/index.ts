@@ -15,3 +15,9 @@ export {
   type UseWaiterOrderDrawerResult,
   type WaiterOrderConfirmation,
 } from "./useWaiterOrderDrawer";
+export {
+  useKdsQueue,
+  type KdsQueueMode,
+  type UseKdsQueueOptions,
+  type UseKdsQueueResult,
+} from "./useKdsQueue";

@@ -1,9 +1,25 @@
-import type { KdsOrderDto, NewOrderEvent, OrderSource } from "../types/api";
+import type {
+  KdsOrderDto,
+  NewOrderEvent,
+  OrderCancelledEvent,
+  OrderReadyEvent,
+  OrderSource,
+  SnapshotOrderDto,
+} from "../types/api";
 
 export const KDS_WARNING_THRESHOLD_SECONDS = 600;
 export const KDS_URGENT_THRESHOLD_SECONDS = 1_200;
 
 export type KdsUrgencyLevel = "normal" | "warning" | "urgent";
+
+export type KdsSourceFilter = "all" | OrderSource;
+
+export type KdsStatusFilter = "all" | "pending" | "preparing";
+
+export interface KdsQueueFilterOptions {
+  sourceFilter?: KdsSourceFilter;
+  statusFilter?: KdsStatusFilter;
+}
 
 export interface KdsSourceMeta {
   label: "QR" | "Waiter";
@@ -148,6 +164,113 @@ export function removeKdsOrderById(
   orderId: string,
 ): KdsOrderDto[] {
   return orders.filter((order) => order.order_id !== orderId);
+}
+
+/**
+ * Filter active KDS tickets by source and/or status while preserving strict FIFO order.
+ */
+export function filterKdsOrders(
+  orders: readonly KdsOrderDto[],
+  options: KdsQueueFilterOptions = {},
+): KdsOrderDto[] {
+  const { sourceFilter = "all", statusFilter = "all" } = options;
+  const filtered = orders.filter((order) => {
+    if (sourceFilter !== "all" && order.source !== sourceFilter) {
+      return false;
+    }
+    if (statusFilter !== "all" && order.status !== statusFilter) {
+      return false;
+    }
+    return true;
+  });
+  return sortKdsOrdersFifo(filtered);
+}
+
+/**
+ * Immutably update a ticket's status without changing its FIFO chronological position.
+ * Returns the original array reference if the order is missing or already has `nextStatus`.
+ */
+export function updateKdsOrderStatus(
+  orders: readonly KdsOrderDto[],
+  orderId: string,
+  nextStatus: "pending" | "preparing",
+): KdsOrderDto[] {
+  const index = orders.findIndex((order) => order.order_id === orderId);
+  if (index === -1 || orders[index].status === nextStatus) {
+    return orders as KdsOrderDto[];
+  }
+  const next = [...orders];
+  next[index] = { ...orders[index], status: nextStatus };
+  return next;
+}
+
+/**
+ * Apply an `order_ready` WebSocket event by removing the ticket from the active queue.
+ * Returns the original array reference if the ticket is not present.
+ */
+export function applyKdsOrderReadyEvent(
+  orders: readonly KdsOrderDto[],
+  event: OrderReadyEvent,
+): KdsOrderDto[] {
+  const index = orders.findIndex((order) => order.order_id === event.order_id);
+  if (index === -1) {
+    return orders as KdsOrderDto[];
+  }
+  return orders.filter((order) => order.order_id !== event.order_id);
+}
+
+/**
+ * Apply an `order_cancelled` WebSocket event by removing the ticket from the active queue.
+ * Returns the original array reference if the ticket is not present.
+ */
+export function applyKdsOrderCancelledEvent(
+  orders: readonly KdsOrderDto[],
+  event: OrderCancelledEvent,
+): KdsOrderDto[] {
+  const index = orders.findIndex((order) => order.order_id === event.order_id);
+  if (index === -1) {
+    return orders as KdsOrderDto[];
+  }
+  return orders.filter((order) => order.order_id !== event.order_id);
+}
+
+/**
+ * Compute non-negative clamped delivery latency in ms between `createdAt` and receipt time.
+ * Returns `null` when either timestamp is invalid.
+ */
+export function computeKdsDeliveryLatencyMs(
+  createdAt: string,
+  receivedAtMs: number = Date.now(),
+): number | null {
+  const createdMs = Date.parse(createdAt);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(receivedAtMs)) {
+    return null;
+  }
+  return Math.max(0, Math.round(receivedAtMs - createdMs));
+}
+
+/**
+ * Normalize snapshot `kds_orders` into strictly FIFO-sorted active (`pending` | `preparing`) tickets.
+ */
+export function normalizeSnapshotKdsOrders(
+  orders: readonly SnapshotOrderDto[],
+): KdsOrderDto[] {
+  const active: KdsOrderDto[] = [];
+  for (const order of orders) {
+    if (order.status === "pending" || order.status === "preparing") {
+      active.push({
+        order_id: order.order_id,
+        table_id: order.table_id,
+        table_number: order.table_number,
+        table_name: order.table_name,
+        source: order.source,
+        status: order.status,
+        items: order.items.map((item) => ({ ...item })),
+        created_at: order.created_at,
+      });
+    }
+  }
+  return sortKdsOrdersFifo(active);
 }
 
 /**
