@@ -46,7 +46,12 @@ def _json_default(value: Any) -> str:
 
 
 def _dumps(payload: Any) -> str:
-    return json.dumps(payload, default=_json_default, separators=(",", ":"))
+    return json.dumps(
+        payload,
+        default=_json_default,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
 
 
 def create_redis_client(
