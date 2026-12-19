@@ -219,6 +219,35 @@ async def test_live_day17_ws_payload_compactness_and_order_to_kds_latency_under_
             await ws_waiter.close()
 
 
+async def _launch_headless_chromium(binary: str, port: int, profile_dir: str) -> Any:
+    return await asyncio.create_subprocess_exec(
+        binary,
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--ignore-certificate-errors",
+        "--mute-audio",
+        "--no-first-run",
+        "--no-default-browser-check",
+        f"--remote-debugging-port={port}",
+        f"--user-data-dir={profile_dir}",
+        "about:blank",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+
+async def _stop_proc(proc: Any) -> None:
+    if proc is not None and proc.returncode is None:
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
 @pytest.mark.asyncio
 async def test_live_day17_browser_to_browser_waiter_to_kds_render_delta_and_mark_ready_cdp(
     live_tls_base_url: str,
@@ -249,107 +278,73 @@ async def test_live_day17_browser_to_browser_waiter_to_kds_render_delta_and_mark
         table_id = table["id"]
         table_number = table["table_number"]
 
-        port = _pick_free_port()
-        with tempfile.TemporaryDirectory(
-            prefix="crm-kds-latency-cdp-",
-            ignore_cleanup_errors=True,
-        ) as profile_dir:
-            proc = await asyncio.create_subprocess_exec(
-                binary,
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--ignore-certificate-errors",
-                "--mute-audio",
-                "--no-first-run",
-                "--no-default-browser-check",
-                f"--remote-debugging-port={port}",
-                f"--user-data-dir={profile_dir}",
-                "about:blank",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+        port_waiter = _pick_free_port()
+        port_chef = _pick_free_port()
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="crm-waiter-browser-cdp-",
+                ignore_cleanup_errors=True,
+            ) as waiter_profile,
+            tempfile.TemporaryDirectory(
+                prefix="crm-chef-browser-cdp-",
+                ignore_cleanup_errors=True,
+            ) as chef_profile,
+        ):
+            proc_waiter, proc_chef = await asyncio.gather(
+                _launch_headless_chromium(binary, port_waiter, waiter_profile),
+                _launch_headless_chromium(binary, port_chef, chef_profile),
             )
-            chef_ctx_id: str | None = None
             try:
-                ws_url_waiter = await _wait_for_cdp_page_ws_url(port)
-                async with websockets.connect(
-                    ws_url_waiter,
-                    max_size=4 * 1024 * 1024,
-                ) as raw_ws_waiter:
+                ws_url_waiter, ws_url_chef = await asyncio.gather(
+                    _wait_for_cdp_page_ws_url(port_waiter, timeout_seconds=20.0),
+                    _wait_for_cdp_page_ws_url(port_chef, timeout_seconds=20.0),
+                )
+                async with (
+                    websockets.connect(ws_url_waiter, max_size=4 * 1024 * 1024) as raw_ws_waiter,
+                    websockets.connect(ws_url_chef, max_size=4 * 1024 * 1024) as raw_ws_chef,
+                ):
                     cdp_waiter = _CdpClient(raw_ws_waiter)
-                    await cdp_waiter.send("Page.enable")
-                    await cdp_waiter.send("Runtime.enable")
-
-                    # Seed Waiter session in default BrowserContext -> /waiter
-                    await cdp_waiter.send("Page.navigate", {"url": f"{normalized_base}/login"})
-                    await _wait_for_selector(cdp_waiter, "form")
-                    await cdp_waiter.evaluate(
-                        f"""
-                        (() => {{
-                          window.localStorage.setItem(
-                            'crm_access_token',
-                            {json.dumps(waiter_session["access_token"])}
-                          );
-                          window.localStorage.setItem(
-                            'crm_refresh_token',
-                            {json.dumps(waiter_session["refresh_token"])}
-                          );
-                          window.localStorage.setItem(
-                            'crm_user',
-                            {json.dumps(json.dumps(waiter_session["user"]))}
-                          );
-                          return true;
-                        }})()
-                        """
+                    cdp_chef = _CdpClient(raw_ws_chef)
+                    await asyncio.gather(
+                        cdp_waiter.send("Page.enable"),
+                        cdp_chef.send("Page.enable"),
+                    )
+                    await asyncio.gather(
+                        cdp_waiter.send("Runtime.enable"),
+                        cdp_chef.send("Runtime.enable"),
                     )
 
-                    # Isolated BrowserContext for Chef so localStorage never collides with Waiter
-                    created_ctx = await cdp_waiter.send("Target.createBrowserContext")
-                    chef_ctx_id = str(created_ctx["browserContextId"])
-                    created_chef_target = await cdp_waiter.send(
-                        "Target.createTarget",
-                        {
-                            "url": f"{normalized_base}/login",
-                            "browserContextId": chef_ctx_id,
-                        },
+                    await asyncio.gather(
+                        cdp_waiter.send("Page.navigate", {"url": f"{normalized_base}/login"}),
+                        cdp_chef.send("Page.navigate", {"url": f"{normalized_base}/login"}),
                     )
-                    chef_target_id = str(created_chef_target["targetId"])
+                    await asyncio.gather(
+                        _wait_for_selector(cdp_waiter, "form"),
+                        _wait_for_selector(cdp_chef, "form"),
+                    )
 
-                    ws_url_chef = ""
-                    async with httpx.AsyncClient(timeout=2.0) as local_http:
-                        deadline = time.perf_counter() + 10.0
-                        while time.perf_counter() < deadline:
-                            targets = (
-                                await local_http.get(f"http://127.0.0.1:{port}/json/list")
-                            ).json()
-                            match = next(
-                                (
-                                    t
-                                    for t in targets
-                                    if t.get("id") == chef_target_id
-                                    and t.get("webSocketDebuggerUrl")
-                                ),
-                                None,
-                            )
-                            if match:
-                                ws_url_chef = str(match["webSocketDebuggerUrl"])
-                                break
-                            await asyncio.sleep(0.1)
-                    assert ws_url_chef, "Timed out resolving isolated Chef KDS tab CDP URL"
-
-                    await cdp_waiter.send("Page.navigate", {"url": f"{normalized_base}/waiter"})
-
-                    async with websockets.connect(
-                        ws_url_chef,
-                        max_size=4 * 1024 * 1024,
-                    ) as raw_ws_chef:
-                        cdp_chef = _CdpClient(raw_ws_chef)
-                        await cdp_chef.send("Page.enable")
-                        await cdp_chef.send("Runtime.enable")
-
-                        await _wait_for_selector(cdp_chef, "form")
-                        await cdp_chef.evaluate(
+                    # Seed isolated Waiter and Chef sessions in separate browser processes
+                    await asyncio.gather(
+                        cdp_waiter.evaluate(
+                            f"""
+                            (() => {{
+                              window.localStorage.setItem(
+                                'crm_access_token',
+                                {json.dumps(waiter_session["access_token"])}
+                              );
+                              window.localStorage.setItem(
+                                'crm_refresh_token',
+                                {json.dumps(waiter_session["refresh_token"])}
+                              );
+                              window.localStorage.setItem(
+                                'crm_user',
+                                {json.dumps(json.dumps(waiter_session["user"]))}
+                              );
+                              return true;
+                            }})()
+                            """
+                        ),
+                        cdp_chef.evaluate(
                             f"""
                             (() => {{
                               window.localStorage.removeItem('crm_kds_audio_muted');
@@ -368,160 +363,159 @@ async def test_live_day17_browser_to_browser_waiter_to_kds_render_delta_and_mark
                               return true;
                             }})()
                             """
-                        )
-                        await cdp_chef.send("Page.navigate", {"url": f"{normalized_base}/kds"})
+                        ),
+                    )
 
-                        connected_sel = (
-                            '[data-testid="ws-connection-badge"][data-ws-status="connected"]'
-                        )
-                        empty_sel = f'[data-table-id="{table_id}"][data-table-status="empty"]'
-                        await asyncio.gather(
-                            _wait_for_selector(cdp_waiter, connected_sel, timeout_seconds=12.0),
-                            _wait_for_selector(cdp_chef, connected_sel, timeout_seconds=12.0),
-                        )
-                        await _wait_for_selector(cdp_waiter, empty_sel, timeout_seconds=12.0)
+                    await asyncio.gather(
+                        cdp_waiter.send("Page.navigate", {"url": f"{normalized_base}/waiter"}),
+                        cdp_chef.send("Page.navigate", {"url": f"{normalized_base}/kds"}),
+                    )
 
-                        # Install MutationObserver on Chef /kds to timestamp exact DOM render time
-                        await cdp_chef.evaluate(
-                            """
-                            (() => {
-                              window.__KDS_RENDER_TS__ = {};
-                              const record = (node) => {
-                                if (!node || node.nodeType !== 1) return;
-                                const cards = node.matches?.('article[data-order-id]')
-                                  ? [node]
-                                  : Array.from(
-                                      node.querySelectorAll?.('article[data-order-id]') || []
-                                    );
-                                for (const card of cards) {
-                                  const oid = card.getAttribute('data-order-id');
-                                  if (oid && !(oid in window.__KDS_RENDER_TS__)) {
-                                    window.__KDS_RENDER_TS__[oid] = Date.now();
-                                  }
-                                }
-                              };
-                              new MutationObserver((muts) => {
-                                for (const m of muts) {
-                                  for (const n of m.addedNodes) record(n);
-                                }
-                              }).observe(document.body, { childList: true, subtree: true });
-                              return true;
-                            })()
-                            """
-                        )
+                    connected_sel = (
+                        '[data-testid="ws-connection-badge"][data-ws-status="connected"]'
+                    )
+                    empty_sel = f'[data-table-id="{table_id}"][data-table-status="empty"]'
+                    await asyncio.gather(
+                        _wait_for_selector(cdp_waiter, connected_sel, timeout_seconds=12.0),
+                        _wait_for_selector(cdp_chef, connected_sel, timeout_seconds=12.0),
+                    )
+                    await _wait_for_selector(cdp_waiter, empty_sel, timeout_seconds=12.0)
 
-                        # Submit order from inside Waiter tab via fetch (real browser->browser)
-                        submit_result = await cdp_waiter.evaluate(
-                            f"""
-                            (async () => {{
-                              const tSubmitMs = Date.now();
-                              const token = window.localStorage.getItem('crm_access_token');
-                              const res = await fetch('/api/v1/orders', {{
-                                method: 'POST',
-                                headers: {{
-                                  'Content-Type': 'application/json',
-                                  'Authorization': 'Bearer ' + token,
-                                  'Idempotency-Key': crypto.randomUUID(),
-                                }},
-                                body: JSON.stringify({{
-                                  table_id: {json.dumps(table_id)},
-                                  items: [{{
-                                    menu_item_id: {json.dumps(item1["id"])},
-                                    quantity: 1,
-                                  }}],
-                                }}),
-                              }});
-                              if (res.status !== 201) {{
-                                const body = await res.text();
-                                throw new Error('Order POST failed: ' + res.status + ' ' + body);
-                              }}
-                              const data = await res.json();
-                              return {{
-                                tSubmitMs,
-                                orderId: data.order_id,
-                                createdAt: data.created_at,
-                              }};
-                            }})()
-                            """
-                        )
-                        order_id = str(submit_result["orderId"])
-                        t_submit_ms = float(submit_result["tSubmitMs"])
-                        created_at_ms = (
-                            datetime.fromisoformat(
-                                str(submit_result["createdAt"]).replace("Z", "+00:00")
-                            ).timestamp()
-                            * 1000.0
-                        )
+                    # Install MutationObserver on Chef /kds to timestamp exact DOM render time
+                    await cdp_chef.evaluate(
+                        """
+                        (() => {
+                          window.__KDS_RENDER_TS__ = {};
+                          const record = (node) => {
+                            if (!node || node.nodeType !== 1) return;
+                            const cards = node.matches?.('article[data-order-id]')
+                              ? [node]
+                              : Array.from(
+                                  node.querySelectorAll?.('article[data-order-id]') || []
+                                );
+                            for (const card of cards) {
+                              const oid = card.getAttribute('data-order-id');
+                              if (oid && !(oid in window.__KDS_RENDER_TS__)) {
+                                window.__KDS_RENDER_TS__[oid] = Date.now();
+                              }
+                            }
+                          };
+                          new MutationObserver((muts) => {
+                            for (const m of muts) {
+                              for (const n of m.addedNodes) record(n);
+                            }
+                          }).observe(document.body, { childList: true, subtree: true });
+                          return true;
+                        })()
+                        """
+                    )
 
-                        # Wait for KDS ticket DOM render on Chef tab and verify < 1000 ms delta
-                        card_sel = f'article[data-order-id="{order_id}"]'
-                        await _wait_for_selector(cdp_chef, card_sel, timeout_seconds=5.0)
-                        t_render_ms = await cdp_chef.evaluate(
-                            f"window.__KDS_RENDER_TS__[{json.dumps(order_id)}] || Date.now()"
-                        )
-                        browser_to_browser_ms = float(t_render_ms) - t_submit_ms
-                        server_to_render_ms = float(t_render_ms) - created_at_ms
-                        assert browser_to_browser_ms < 1000.0, (
-                            f"Browser-to-browser order->KDS took {browser_to_browser_ms:.0f}ms"
-                        )
-                        assert server_to_render_ms < 1000.0, (
-                            f"Server created_at->KDS render took {server_to_render_ms:.0f}ms"
-                        )
+                    # Submit order from inside Waiter browser via fetch (real browser->browser)
+                    submit_result = await cdp_waiter.evaluate(
+                        f"""
+                        (async () => {{
+                          const tSubmitMs = Date.now();
+                          const token = window.localStorage.getItem('crm_access_token');
+                          const res = await fetch('/api/v1/orders', {{
+                            method: 'POST',
+                            headers: {{
+                              'Content-Type': 'application/json',
+                              'Authorization': 'Bearer ' + token,
+                              'Idempotency-Key': crypto.randomUUID(),
+                            }},
+                            body: JSON.stringify({{
+                              table_id: {json.dumps(table_id)},
+                              items: [{{
+                                menu_item_id: {json.dumps(item1["id"])},
+                                quantity: 1,
+                              }}],
+                            }}),
+                          }});
+                          if (res.status !== 201) {{
+                            const body = await res.text();
+                            throw new Error('Order POST failed: ' + res.status + ' ' + body);
+                          }}
+                          const data = await res.json();
+                          return {{
+                            tSubmitMs,
+                            orderId: data.order_id,
+                            createdAt: data.created_at,
+                          }};
+                        }})()
+                        """
+                    )
+                    order_id = str(submit_result["orderId"])
+                    t_submit_ms = float(submit_result["tSubmitMs"])
+                    created_at_ms = (
+                        datetime.fromisoformat(
+                            str(submit_result["createdAt"]).replace("Z", "+00:00")
+                        ).timestamp()
+                        * 1000.0
+                    )
 
-                        # Click Mark Ready on Chef KDS card -> disappears & Waiter banner appears
-                        await cdp_chef.evaluate(
-                            f"""
-                            (() => {{
-                              const card = document.querySelector({json.dumps(card_sel)});
-                              const btn = Array.from(card.querySelectorAll('button'))
-                                .find((b) => (b.textContent || '').trim() === 'Mark Ready');
-                              if (!btn) throw new Error('Mark Ready button not found on KDS card');
-                              btn.click();
-                              return true;
-                            }})()
-                            """
-                        )
+                    # Wait for KDS ticket DOM render on Chef tab and verify < 1000 ms delta
+                    card_sel = f'article[data-order-id="{order_id}"]'
+                    await _wait_for_selector(cdp_chef, card_sel, timeout_seconds=5.0)
+                    t_render_ms = await cdp_chef.evaluate(
+                        f"window.__KDS_RENDER_TS__[{json.dumps(order_id)}] || Date.now()"
+                    )
+                    browser_to_browser_ms = float(t_render_ms) - t_submit_ms
+                    server_to_render_ms = float(t_render_ms) - created_at_ms
+                    assert browser_to_browser_ms < 1000.0, (
+                        f"Browser-to-browser order->KDS took {browser_to_browser_ms:.0f}ms"
+                    )
+                    assert server_to_render_ms < 1000.0, (
+                        f"Server created_at->KDS render took {server_to_render_ms:.0f}ms"
+                    )
 
-                        deadline = time.perf_counter() + 3.0
-                        removed_from_kds = False
-                        waiter_banner_seen = False
-                        expected_banner = f"Table {table_number} order is Ready"
-                        while time.perf_counter() < deadline:
-                            if not removed_from_kds:
-                                exists = await cdp_chef.evaluate(
-                                    f"Boolean(document.querySelector({json.dumps(card_sel)}))"
+                    # Click Mark Ready on Chef KDS card -> disappears & Waiter banner appears
+                    await cdp_chef.evaluate(
+                        f"""
+                        (() => {{
+                          const card = document.querySelector({json.dumps(card_sel)});
+                          const btn = Array.from(card.querySelectorAll('button'))
+                            .find((b) => (b.textContent || '').trim() === 'Mark Ready');
+                          if (!btn) throw new Error('Mark Ready button not found on KDS card');
+                          btn.click();
+                          return true;
+                        }})()
+                        """
+                    )
+
+                    deadline = time.perf_counter() + 3.0
+                    removed_from_kds = False
+                    waiter_banner_seen = False
+                    expected_banner = f"Table {table_number} order is Ready"
+                    while time.perf_counter() < deadline:
+                        if not removed_from_kds:
+                            exists = await cdp_chef.evaluate(
+                                f"Boolean(document.querySelector({json.dumps(card_sel)}))"
+                            )
+                            removed_from_kds = not bool(exists)
+                        if not waiter_banner_seen:
+                            waiter_banner_seen = bool(
+                                await cdp_waiter.evaluate(
+                                    "Array.from(document.querySelectorAll("
+                                    "'[data-testid=\"waiter-ready-banner\"]'))"
+                                    ".some(b => (b.textContent || '').includes("
+                                    f"{json.dumps(expected_banner)}))"
                                 )
-                                removed_from_kds = not bool(exists)
-                            if not waiter_banner_seen:
-                                waiter_banner_seen = bool(
-                                    await cdp_waiter.evaluate(
-                                        "Array.from(document.querySelectorAll("
-                                        "'[data-testid=\"waiter-ready-banner\"]'))"
-                                        ".some(b => (b.textContent || '').includes("
-                                        f"{json.dumps(expected_banner)}))"
-                                    )
-                                )
-                            if removed_from_kds and waiter_banner_seen:
-                                break
-                            await asyncio.sleep(0.05)
+                            )
+                        if removed_from_kds and waiter_banner_seen:
+                            break
+                        await asyncio.sleep(0.05)
 
-                        assert removed_from_kds, "Ticket did not clear from /kds after Mark Ready"
-                        assert waiter_banner_seen, (
-                            f"Waiter tab did not show '{expected_banner}' after Chef Mark Ready"
-                        )
+                    assert removed_from_kds, "Ticket did not clear from /kds after Mark Ready"
+                    assert waiter_banner_seen, (
+                        f"Waiter tab did not show '{expected_banner}' after Chef Mark Ready"
+                    )
 
-                        # Clean up table bill
-                        close_res = await client.post(
-                            f"{normalized_base}/api/v1/bills/close",
-                            json={"table_id": table_id, "payment_method": "cash"},
-                            headers={"Authorization": f"Bearer {cashier_tok}"},
-                        )
-                        assert close_res.status_code == 201
+                    # Clean up table bill
+                    close_res = await client.post(
+                        f"{normalized_base}/api/v1/bills/close",
+                        json={"table_id": table_id, "payment_method": "cash"},
+                        headers={"Authorization": f"Bearer {cashier_tok}"},
+                    )
+                    assert close_res.status_code == 201
             finally:
-                if proc.returncode is None:
-                    proc.terminate()
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=5.0)
-                    except TimeoutError:
-                        proc.kill()
-                        await proc.wait()
+                await asyncio.gather(_stop_proc(proc_waiter), _stop_proc(proc_chef))
