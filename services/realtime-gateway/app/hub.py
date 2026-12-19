@@ -42,6 +42,34 @@ def parse_redis_channel(channel_name: str) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
+def compact_ws_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Trim redundant null/blank optional fields from outbound WebSocket event payloads."""
+    if payload.get("event") != "new_order":
+        return payload
+
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list):
+        return payload
+
+    compact_items: list[Any] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            compact_items.append(item)
+            continue
+        notes = item.get("notes")
+        if "notes" in item and (notes is None or (isinstance(notes, str) and not notes.strip())):
+            compact_items.append({k: v for k, v in item.items() if k != "notes"})
+        else:
+            compact_items.append(item)
+
+    return {**payload, "items": compact_items}
+
+
+def compact_json_dumps(payload: dict[str, Any]) -> str:
+    """Serialize a WebSocket JSON frame without whitespace or ASCII escapes for Turkish UTF-8."""
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
 @dataclass(eq=False, slots=True)
 class ClientConnection:
     """Active authenticated WebSocket connection bound to a tenant and role."""
@@ -56,22 +84,42 @@ class ClientConnection:
     client_id: str | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
+    async def send_text(
+        self,
+        text_frame: str,
+        *,
+        send_timeout: float = 5.0,
+    ) -> bool:
+        """Send a pre-serialized JSON text frame safely under a per-socket write lock."""
+        try:
+            async with self.send_lock:
+                send_text_fn = getattr(self.websocket, "send_text", None)
+                if callable(send_text_fn):
+                    await asyncio.wait_for(
+                        send_text_fn(text_frame),
+                        timeout=send_timeout,
+                    )
+                else:
+                    # Compatibility fallback for minimal test doubles implementing only send_json.
+                    await asyncio.wait_for(
+                        self.websocket.send_json(json.loads(text_frame)),
+                        timeout=send_timeout,
+                    )
+            return True
+        except Exception:
+            return False
+
     async def send_json(
         self,
         payload: dict[str, Any],
         *,
         send_timeout: float = 5.0,
     ) -> bool:
-        """Serialize and send a JSON frame safely under a per-socket write lock."""
-        try:
-            async with self.send_lock:
-                await asyncio.wait_for(
-                    self.websocket.send_json(payload),
-                    timeout=send_timeout,
-                )
-            return True
-        except Exception:
-            return False
+        """Serialize compactly and send a JSON frame safely under a per-socket write lock."""
+        return await self.send_text(
+            compact_json_dumps(payload),
+            send_timeout=send_timeout,
+        )
 
 
 class TenantRoomHub:
@@ -278,8 +326,9 @@ class TenantRoomHub:
         if not targets:
             return 0
 
+        serialized = compact_json_dumps(compact_ws_payload(payload))
         results = await asyncio.gather(
-            *(conn.send_json(payload, send_timeout=self._send_timeout) for conn in targets),
+            *(conn.send_text(serialized, send_timeout=self._send_timeout) for conn in targets),
         )
 
         delivered = 0
@@ -302,8 +351,9 @@ class TenantRoomHub:
         if not targets:
             return 0
 
+        serialized = compact_json_dumps(payload)
         results = await asyncio.gather(
-            *(conn.send_json(payload, send_timeout=self._send_timeout) for conn in targets),
+            *(conn.send_text(serialized, send_timeout=self._send_timeout) for conn in targets),
         )
         delivered = 0
         for conn, ok in zip(targets, results, strict=True):
