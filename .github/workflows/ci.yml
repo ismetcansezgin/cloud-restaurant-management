@@ -93,6 +93,10 @@ jobs:
         working-directory: .
         run: python3 scripts/verify_viewport_css.py --static-only
 
+      - name: Audit KDS audio/visual autoplay unlock contracts (Day 17)
+        working-directory: .
+        run: python3 scripts/verify_kds_audio_alerts.py --static-only
+
   compose-validate:
     name: Docker Compose & Infra Validation
     runs-on: ubuntu-latest
@@ -112,7 +116,7 @@ jobs:
           bash -n infra/postgres/init/01_init_app_role.sh
 
       - name: Syntax-check helper Python scripts
-        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
+        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
   live-stack-smoke:
     name: Live Docker Compose Stack & Integration Smoke
