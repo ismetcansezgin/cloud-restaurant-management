@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
 import { QrMobileMenuLayout } from "@/components/qr";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
-import { Badge, EmptyState, useToast } from "@/components/ui";
+import {
+  Badge,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  useToast,
+} from "@/components/ui";
 import {
   TableDetailPanel,
   TablePlanGrid,
@@ -11,6 +17,7 @@ import {
 } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
+import { useKdsQueue } from "@/hooks/useKdsQueue";
 import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
 import { useWaiterOrderDrawer } from "@/hooks/useWaiterOrderDrawer";
 import { ENV } from "@/lib/env";
@@ -21,10 +28,8 @@ import {
 } from "@/lib/kdsAudioAlert";
 import {
   computeKdsSummary,
-  createPreviewKdsOrders,
-  removeKdsOrderById,
-  sortKdsOrdersFifo,
-  upsertNewOrderEventFifo,
+  filterKdsOrders,
+  type KdsSourceFilter,
 } from "@/lib/kdsTicket";
 import {
   PREVIEW_QR_MENU,
@@ -38,11 +43,7 @@ import {
 } from "@/lib/qrCart";
 import { PREVIEW_TABLES } from "@/lib/tablePlan";
 import { formatTableReadyBannerText } from "@/lib/waiterOrder";
-import type {
-  KdsOrderDto,
-  NewOrderEvent,
-  QrMenuItemDto,
-} from "@/types/api";
+import type { NewOrderEvent, QrMenuItemDto } from "@/types/api";
 
 interface PortalShellCardProps {
   title: string;
@@ -372,6 +373,7 @@ export function WaiterView() {
 
 export function KdsView() {
   const { user } = useAuth();
+  const realtime = useRealtime();
   const { showToast } = useToast();
 
   const audioRef = useRef<KdsAudioAlertController | null>(null);
@@ -379,10 +381,8 @@ export function KdsView() {
     audioRef.current = createKdsAudioAlert();
   }
 
-  const [orders, setOrders] = useState<KdsOrderDto[]>(() =>
-    createPreviewKdsOrders(),
-  );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sourceFilter, setSourceFilter] = useState<KdsSourceFilter>("all");
   const [muted, setMuted] = useState(
     () => audioRef.current?.isMuted() ?? false,
   );
@@ -408,11 +408,68 @@ export function KdsView() {
     };
   }, []);
 
-  const fifoOrders = useMemo(() => sortKdsOrdersFifo(orders), [orders]);
-  const summary = useMemo(
-    () => computeKdsSummary(fifoOrders, nowMs),
-    [fifoOrders, nowMs],
+  const triggerNewOrderAlert = useCallback(async (event: NewOrderEvent) => {
+    const orderId = event.order_id;
+    setNowMs(Date.now());
+    setPulsingOrderIds((prev) =>
+      prev.includes(orderId) ? prev : [...prev, orderId],
+    );
+    const timerId = window.setTimeout(() => {
+      setPulsingOrderIds((prev) => prev.filter((id) => id !== orderId));
+    }, 6_000);
+    pulseTimersRef.current.push(timerId);
+
+    const controller = audioRef.current;
+    if (controller) {
+      await controller.playChime("new_order");
+      setAudioState(controller.getAudioState());
+    }
+  }, []);
+
+  const handleOrderRemoved = useCallback((orderId: string) => {
+    setPulsingOrderIds((prev) => prev.filter((id) => id !== orderId));
+  }, []);
+
+  const {
+    mode,
+    orders,
+    isLoading,
+    isRefreshing,
+    error,
+    lastSyncedAt,
+    lastDeliveryLatencyMs,
+    completedCount,
+    updatingOrderIds,
+    refreshQueue,
+    startPreparing,
+    markReady,
+    enterPreviewMode,
+    exitPreviewMode,
+    simulatePreviewOrder,
+    resetPreviewQueue,
+  } = useKdsQueue({
+    onNewOrder: (event) => {
+      void triggerNewOrderAlert(event);
+    },
+    onOrderRemoved: handleOrderRemoved,
+  });
+
+  const filteredOrders = useMemo(
+    () => filterKdsOrders(orders, { sourceFilter }),
+    [orders, sourceFilter],
   );
+  const summary = useMemo(
+    () => computeKdsSummary(orders, nowMs),
+    [orders, nowMs],
+  );
+
+  const syncedTimeLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
 
   const handleToggleMute = () => {
     const controller = audioRef.current;
@@ -456,7 +513,7 @@ export function KdsView() {
     }
   };
 
-  const handleSimulateNewOrder = async () => {
+  const handleSimulateNewOrder = () => {
     simCounterRef.current += 1;
     const seq = simCounterRef.current;
     const timestamp = new Date().toISOString();
@@ -481,46 +538,24 @@ export function KdsView() {
       created_at: timestamp,
     };
 
-    setOrders((prev) => upsertNewOrderEventFifo(prev, event));
-    setNowMs(Date.now());
-    setPulsingOrderIds((prev) => [...prev, orderId]);
-    const timerId = window.setTimeout(() => {
-      setPulsingOrderIds((prev) => prev.filter((id) => id !== orderId));
-    }, 4_000);
-    pulseTimersRef.current.push(timerId);
-
-    const controller = audioRef.current;
-    if (controller) {
-      await controller.playChime("new_order");
-      setAudioState(controller.getAudioState());
-    }
-  };
-
-  const handleStartPreparing = (order: KdsOrderDto) => {
-    setOrders((prev) =>
-      prev.map((item) =>
-        item.order_id === order.order_id
-          ? { ...item, status: "preparing" }
-          : item,
-      ),
-    );
-  };
-
-  const handleMarkReady = (order: KdsOrderDto) => {
-    setOrders((prev) => removeKdsOrderById(prev, order.order_id));
-    setPulsingOrderIds((prev) => prev.filter((id) => id !== order.order_id));
-    showToast({
-      title: `${order.table_name} order marked Ready`,
-      description: "Waiter tablets notified cleanly.",
-      variant: "success",
-    });
+    simulatePreviewOrder(event);
   };
 
   const handleResetQueue = () => {
-    setOrders(createPreviewKdsOrders());
+    resetPreviewQueue();
     setPulsingOrderIds([]);
     setNowMs(Date.now());
   };
+
+  const sourceFilterOptions: {
+    id: KdsSourceFilter;
+    label: string;
+    count: number;
+  }[] = [
+    { id: "all", label: "All", count: summary.total },
+    { id: "waiter", label: "Waiter", count: summary.waiterCount },
+    { id: "qr", label: "QR", count: summary.qrCount },
+  ];
 
   return (
     <PortalShellCard
@@ -528,7 +563,7 @@ export function KdsView() {
       route="/kds"
       roles="chef, manager"
       requirements="US-2, FR-3, NFR-1"
-      description="FIFO kitchen ticket queue with elapsed timers, source badges, and Web Audio chime alerts."
+      description="Live FIFO kitchen ticket queue with elapsed timers, source badges, and Web Audio chime alerts."
     >
       <div className="space-y-4">
         <KdsAudioControls
@@ -539,8 +574,38 @@ export function KdsView() {
           onTestChime={() => void handleTestChime()}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-muted/50 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div
+          data-testid="kds-sync-toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-muted/50 px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
+            <Badge
+              variant={mode === "live" ? "info" : "warning"}
+              size="sm"
+              dot
+            >
+              {mode === "live" ? "Live API + WS" : "Offline Preview"}
+            </Badge>
+            <Badge
+              variant={realtime.isConnected ? "success" : "neutral"}
+              size="sm"
+            >
+              WS: {realtime.status}
+            </Badge>
+            {syncedTimeLabel && <span>Synced: {syncedTimeLabel}</span>}
+            {lastDeliveryLatencyMs !== null && (
+              <Badge
+                variant={lastDeliveryLatencyMs < 1_000 ? "success" : "warning"}
+                size="sm"
+              >
+                Last Alert: {lastDeliveryLatencyMs}ms
+              </Badge>
+            )}
+            {completedCount > 0 && (
+              <Badge variant="success" size="sm">
+                Completed: {completedCount}
+              </Badge>
+            )}
             <Badge variant="brand" size="sm">
               Active: {summary.total}
             </Badge>
@@ -559,50 +624,161 @@ export function KdsView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleSimulateNewOrder()}
-              className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-brand-contrast hover:opacity-95"
+            <div
+              role="group"
+              aria-label="Filter tickets by order source"
+              className="flex flex-wrap items-center gap-1 rounded-lg border border-line-subtle bg-surface-elevated p-0.5"
             >
-              Simulate New Order
-            </button>
-            <button
-              type="button"
-              onClick={handleResetQueue}
-              className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
-            >
-              Reset Queue
-            </button>
+              {sourceFilterOptions.map((opt) => {
+                const isActive = sourceFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSourceFilter(opt.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      isActive
+                        ? "bg-brand-primary text-brand-contrast"
+                        : "text-ink-secondary hover:bg-surface-muted hover:text-ink-primary"
+                    }`}
+                  >
+                    {opt.label} ({opt.count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {mode === "live" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void refreshQueue()}
+                  disabled={isRefreshing || isLoading}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                >
+                  {isRefreshing ? "Syncing..." : "Refresh Queue"}
+                </button>
+                {error && (
+                  <button
+                    type="button"
+                    onClick={enterPreviewMode}
+                    className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                  >
+                    Load Offline Preview
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSimulateNewOrder}
+                  className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-brand-contrast hover:opacity-95"
+                >
+                  Simulate New Order
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetQueue}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                >
+                  Reset Queue
+                </button>
+                <button
+                  type="button"
+                  onClick={exitPreviewMode}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                >
+                  Back to Live API
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {fifoOrders.length === 0 ? (
-          <EmptyState
-            title="All caught up — no active kitchen tickets"
-            description="New Waiter or Customer QR orders appear here automatically in FIFO order."
-            action={
+        {isLoading && orders.length === 0 ? (
+          <LoadingState label="Loading kitchen queue from /api/v1/orders/kds..." />
+        ) : error && orders.length === 0 ? (
+          <div className="space-y-3">
+            <ErrorState
+              title="Could not load kitchen queue"
+              message={error}
+              onRetry={() => void refreshQueue()}
+            />
+            <div className="flex justify-center">
               <button
                 type="button"
-                onClick={handleResetQueue}
+                onClick={enterPreviewMode}
                 className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
               >
-                Load Preview Tickets
+                Load Offline Preview
               </button>
-            }
-          />
+            </div>
+          </div>
+        ) : filteredOrders.length === 0 ? (
+          sourceFilter !== "all" && orders.length > 0 ? (
+            <EmptyState
+              title={`No ${sourceFilter === "qr" ? "QR" : "Waiter"} tickets in queue`}
+              description="There are active tickets from another source waiting in the kitchen queue."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setSourceFilter("all")}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                >
+                  Show All Sources
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title="All caught up — no active kitchen tickets"
+              description="New Waiter or Customer QR orders appear here automatically in FIFO order."
+              action={
+                mode === "live" ? (
+                  <button
+                    type="button"
+                    onClick={() => void refreshQueue()}
+                    disabled={isRefreshing}
+                    className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                  >
+                    Refresh Queue
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleResetQueue}
+                    className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                  >
+                    Load Preview Tickets
+                  </button>
+                )
+              }
+            />
+          )
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {fifoOrders.map((order, index) => (
-              <KdsTicketCard
-                key={order.order_id}
-                order={order}
-                queuePosition={index + 1}
-                nowMs={nowMs}
-                isNewPulse={pulsingOrderIds.includes(order.order_id)}
-                onStartPreparing={handleStartPreparing}
-                onMarkReady={handleMarkReady}
-              />
-            ))}
+          <div
+            data-testid="kds-ticket-grid"
+            className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+          >
+            {filteredOrders.map((order) => {
+              const fifoIndex = orders.findIndex(
+                (item) => item.order_id === order.order_id,
+              );
+              return (
+                <KdsTicketCard
+                  key={order.order_id}
+                  order={order}
+                  queuePosition={fifoIndex >= 0 ? fifoIndex + 1 : 1}
+                  nowMs={nowMs}
+                  isNewPulse={pulsingOrderIds.includes(order.order_id)}
+                  isUpdating={updatingOrderIds.has(order.order_id)}
+                  onStartPreparing={(o) => void startPreparing(o)}
+                  onMarkReady={(o) => void markReady(o)}
+                />
+              );
+            })}
           </div>
         )}
       </div>
