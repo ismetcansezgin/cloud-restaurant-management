@@ -337,10 +337,16 @@ class _CdpSession:
         )
 
 
-async def _wait_for_cdp_page_ws_url(port: int, *, timeout_seconds: float = 15.0) -> str:
+async def _wait_for_cdp_page_ws_url(
+    port: int,
+    *,
+    browser_name: str = "chromium",
+    timeout_seconds: float = 20.0,
+) -> str:
     import httpx
 
     deadline = time.perf_counter() + timeout_seconds
+    created_tab = False
     async with httpx.AsyncClient(timeout=2.0) as client:
         while time.perf_counter() < deadline:
             try:
@@ -349,10 +355,24 @@ async def _wait_for_cdp_page_ws_url(port: int, *, timeout_seconds: float = 15.0)
                     for target in res.json():
                         if target.get("type") == "page" and target.get("webSocketDebuggerUrl"):
                             return str(target["webSocketDebuggerUrl"])
+                    if not created_tab:
+                        created_tab = True
+                        for method in ("PUT", "GET"):
+                            new_res = await client.request(
+                                method,
+                                f"http://127.0.0.1:{port}/json/new?about:blank",
+                            )
+                            if new_res.status_code == 200:
+                                payload = new_res.json()
+                                if payload.get("webSocketDebuggerUrl"):
+                                    return str(payload["webSocketDebuggerUrl"])
+                                break
             except httpx.HTTPError:
                 pass
             await asyncio.sleep(0.2)
-    raise RuntimeError(f"Timed out waiting for Chromium CDP target on port {port}")
+    raise RuntimeError(
+        f"Timed out waiting for {browser_name} CDP target on port {port}"
+    )
 
 
 async def _wait_for_condition(
@@ -479,23 +499,37 @@ async def verify_kds_autoplay_in_browser(
             "--headless=new",
             "--disable-gpu",
             "--no-sandbox",
+            "--disable-setuid-sandbox",
             "--disable-dev-shm-usage",
             "--ignore-certificate-errors",
             "--mute-audio",
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--remote-allow-origins=*",
             f"--remote-debugging-port={port}",
             f"--user-data-dir={profile_dir}",
             "about:blank",
         ]
+        stderr_log = Path(profile_dir) / "browser-stderr.log"
+        stderr_handle = stderr_log.open("wb")
         proc = await asyncio.create_subprocess_exec(
             browser_path,
             *args,
             stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=stderr_handle,
         )
         try:
-            ws_url = await _wait_for_cdp_page_ws_url(port)
+            try:
+                ws_url = await _wait_for_cdp_page_ws_url(port, browser_name=browser_name)
+            except RuntimeError as exc:
+                stderr_handle.flush()
+                tail = stderr_log.read_text(encoding="utf-8", errors="replace")[-600:]
+                raise RuntimeError(
+                    f"{exc} (rc={proc.returncode}, stderr={tail!r})"
+                ) from exc
             async with websockets.connect(ws_url, max_size=4 * 1024 * 1024) as ws:
                 cdp = _CdpSession(ws)
                 await cdp.send("Page.enable")
@@ -677,6 +711,7 @@ async def verify_kds_autoplay_in_browser(
                 except TimeoutError:
                     proc.kill()
                     await proc.wait()
+            stderr_handle.close()
 
 
 async def run_live_kds_audio_audit_all_browsers(
