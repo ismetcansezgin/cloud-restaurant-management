@@ -508,16 +508,22 @@ async def verify_kds_autoplay_in_browser(
             "--disable-extensions",
             "--disable-sync",
             "--disable-background-networking",
+            "--password-store=basic",
+            "--use-mock-keychain",
+            "--disable-features=msImplicitSignIn,msEdgeFre",
             "--remote-allow-origins=*",
             f"--remote-debugging-port={port}",
             f"--user-data-dir={profile_dir}",
             "about:blank",
         ]
+        browser_env = dict(os.environ)
+        browser_env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         stderr_log = Path(profile_dir) / "browser-stderr.log"
         stderr_handle = stderr_log.open("wb")
         proc = await asyncio.create_subprocess_exec(
             browser_path,
             *args,
+            env=browser_env,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=stderr_handle,
         )
