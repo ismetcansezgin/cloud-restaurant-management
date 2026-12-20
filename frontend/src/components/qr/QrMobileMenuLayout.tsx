@@ -13,16 +13,23 @@ import {
   filterQrMenuItems,
   formatQrPrice,
   type QrCartItem,
+  type QrFriendlyError,
+  type QrTrackedOrder,
 } from "@/lib/qrCart";
 import type { QrMenuItemDto, QrMenuResponse } from "@/types/api";
 import { QrCartDrawer } from "./QrCartDrawer";
+import { QrInvalidTokenView } from "./QrInvalidTokenView";
+import { QrOrderStatusPanel } from "./QrOrderStatusPanel";
 
 export interface QrMobileMenuLayoutProps {
   menu: QrMenuResponse | null;
   cart: readonly QrCartItem[];
   isLoading?: boolean;
   error?: string | null;
+  friendlyError?: QrFriendlyError | null;
   onRetry?: () => void;
+  onRefreshMenu?: () => void;
+  isRefreshingMenu?: boolean;
   onAddItem: (item: QrMenuItemDto) => void;
   onUpdateQuantity: (menuItemId: string, nextQuantity: number) => void;
   onUpdateNotes: (menuItemId: string, notes: string) => void;
@@ -33,6 +40,11 @@ export interface QrMobileMenuLayoutProps {
   submitError?: string | null;
   confirmationMessage?: string | null;
   onDismissConfirmation?: () => void;
+  trackedOrders?: readonly QrTrackedOrder[];
+  isPollingStatus?: boolean;
+  isRefreshingStatus?: boolean;
+  onRefreshOrderStatus?: () => void;
+  isDemoMode?: boolean;
   tokenLabel?: string | null;
   className?: string;
 }
@@ -45,7 +57,10 @@ export function QrMobileMenuLayout({
   cart,
   isLoading = false,
   error = null,
+  friendlyError = null,
   onRetry,
+  onRefreshMenu,
+  isRefreshingMenu = false,
   onAddItem,
   onUpdateQuantity,
   onUpdateNotes,
@@ -56,6 +71,11 @@ export function QrMobileMenuLayout({
   submitError = null,
   confirmationMessage = null,
   onDismissConfirmation,
+  trackedOrders = [],
+  isPollingStatus = false,
+  isRefreshingStatus = false,
+  onRefreshOrderStatus,
+  isDemoMode = false,
   tokenLabel = null,
   className = "",
 }: QrMobileMenuLayoutProps) {
@@ -97,6 +117,16 @@ export function QrMobileMenuLayout({
     return <LoadingState label="Loading table menu..." className={className} />;
   }
 
+  if (friendlyError) {
+    return (
+      <QrInvalidTokenView
+        error={friendlyError}
+        onRetry={onRetry}
+        className={className}
+      />
+    );
+  }
+
   if (error) {
     return (
       <ErrorState
@@ -121,18 +151,18 @@ export function QrMobileMenuLayout({
   const cartSummary = computeQrCartSummary(cart, menu.currency);
 
   return (
-    <div className={`min-w-0 space-y-4 pb-24 ${className}`}>
+    <div className={`min-w-0 overflow-x-hidden space-y-4 pb-24 ${className}`}>
       {/* Restaurant & Table Header Card */}
       <section className="rounded-2xl border border-line-subtle bg-surface-elevated p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-primary">
               Customer QR Self-Ordering
             </p>
-            <h1 className="mt-0.5 text-xl font-bold tracking-tight text-ink-primary">
+            <h1 className="mt-0.5 break-words text-xl font-bold tracking-tight text-ink-primary">
               {menu.tenant_name}
             </h1>
-            <p className="mt-0.5 text-xs text-ink-secondary">
+            <p className="mt-0.5 break-words text-xs text-ink-secondary">
               {menu.table_name} (Table #{menu.table_number}) · Currency:{" "}
               {menu.currency}
             </p>
@@ -142,10 +172,25 @@ export function QrMobileMenuLayout({
             <Badge variant="brand" size="sm">
               Zero-Login QR Menu
             </Badge>
-            {tokenLabel && (
-              <Badge variant="neutral" size="sm">
-                Token: {tokenLabel}
+            {isDemoMode && (
+              <Badge variant="warning" size="sm">
+                Demo Preview
               </Badge>
+            )}
+            {tokenLabel && (
+              <span className="max-w-[160px] truncate rounded-full border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">
+                Token: {tokenLabel}
+              </span>
+            )}
+            {onRefreshMenu && (
+              <button
+                type="button"
+                onClick={onRefreshMenu}
+                disabled={isRefreshingMenu}
+                className="rounded-lg border border-line-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-semibold text-ink-primary hover:bg-surface-base disabled:opacity-60"
+              >
+                {isRefreshingMenu ? "Refreshing..." : "Refresh Menu"}
+              </button>
             )}
           </div>
         </div>
@@ -176,6 +221,14 @@ export function QrMobileMenuLayout({
           )}
         </div>
       )}
+
+      {/* Live Customer Order Status Tracker */}
+      <QrOrderStatusPanel
+        orders={trackedOrders}
+        isPolling={isPollingStatus}
+        isRefreshing={isRefreshingStatus}
+        onRefresh={onRefreshOrderStatus}
+      />
 
       {/* Search & Category Filter Bar */}
       <section className="sticky top-[61px] z-10 space-y-2.5 rounded-2xl border border-line-subtle bg-surface-elevated/95 p-3 shadow-sm backdrop-blur">
@@ -271,7 +324,7 @@ export function QrMobileMenuLayout({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-sm font-bold text-ink-primary sm:text-base">
+                      <h2 className="break-words text-sm font-bold text-ink-primary sm:text-base">
                         {item.name}
                       </h2>
                       <Badge variant="neutral" size="sm">
@@ -285,7 +338,7 @@ export function QrMobileMenuLayout({
                     </div>
 
                     {item.description && (
-                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                      <p className="mt-1 break-words text-xs leading-relaxed text-ink-secondary">
                         {item.description}
                       </p>
                     )}
