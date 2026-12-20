@@ -59,6 +59,7 @@ from .models import (
 from .qr_protection import (
     QR_INVALID_TOKEN_DETAIL,
     QR_RATE_LIMIT_DETAIL,
+    QR_SERVER_ERROR_DETAIL,
     QRRateLimitMiddleware,
     QRRouteMatch,
     RateLimitDecision,
@@ -117,6 +118,7 @@ __all__ = [
     "QRTokenPayload",
     "QR_INVALID_TOKEN_DETAIL",
     "QR_RATE_LIMIT_DETAIL",
+    "QR_SERVER_ERROR_DETAIL",
     "REVOKED_TOKEN_DETAIL",
     "RateLimitDecision",
     "RestaurantTable",
