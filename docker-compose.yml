@@ -6,6 +6,9 @@ name: cloud-restaurant-management
 # Full stack with built static Frontend SPA on https://localhost (default):
 #   docker compose up -d --build
 #
+# Full stack with smartphone LAN QR access (https://<local-ip>/qr/:token):
+#   LAN_IP=192.168.1.42 docker compose up -d --build
+#
 # Full stack with live Vite HMR dev server proxied behind https://localhost:
 #   NGINX_FRONTEND_MODE=vite docker compose --profile frontend-dev up -d --build
 #
@@ -23,6 +26,7 @@ x-backend-env: &backend-env
   APP_ENV: ${APP_ENV:-development}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
+  CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$}
   # Least-privilege RLS role (NOSUPERUSER NOBYPASSRLS) per docs/api-contract.md §2.1
   DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://restaurant_app:change_me_local_dev_only@postgres:5432/restaurant_saas}
   REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -116,6 +120,7 @@ services:
     environment:
       NGINX_FRONTEND_MODE: ${NGINX_FRONTEND_MODE:-static}
       NGINX_FRONTEND_UPSTREAM: ${NGINX_FRONTEND_UPSTREAM:-http://frontend:5173}
+      LAN_IP: ${LAN_IP:-}
       EXTRA_CERT_SAN: ${EXTRA_CERT_SAN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -244,6 +249,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change_me_generate_32_byte_hex_secret}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
