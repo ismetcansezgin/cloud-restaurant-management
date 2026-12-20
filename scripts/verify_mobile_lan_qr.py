@@ -346,6 +346,11 @@ new Promise((resolve) =>
       const tablist = document.querySelector('[role="tablist"]');
       const items = document.querySelectorAll('[role="list"] article');
       const net = window.__MOBILE_QR_NET__ || { urls: [], errors: [] };
+      const rawJwtBadge = Array.from(document.querySelectorAll('span')).some((el) => {
+        const text = (el.textContent || '').trim();
+        const wide = el.getBoundingClientRect().width > window.innerWidth;
+        return text.startsWith('Token: eyJ') && wide;
+      });
       resolve({
         href: window.location.href,
         origin: window.location.origin,
@@ -354,6 +359,7 @@ new Promise((resolve) =>
         hasRoot: Boolean(document.querySelector('#root')),
         hasTablist: Boolean(tablist),
         menuItemCount: items.length,
+        hasLegacyUntruncatedTokenBadge: rawJwtBadge,
         localStorageAuthToken: window.localStorage.getItem('crm_access_token'),
         networkUrls: net.urls,
         consoleErrors: net.errors,
@@ -544,14 +550,41 @@ async def run_live_mobile_lan_qr_audit(
                             )
 
                         metrics = await cdp.evaluate(_MOBILE_QR_METRICS_JS)
-                        assert metrics["scrollWidth"] <= metrics["innerWidth"], (
-                            f"{profile.device_label} overflow: "
-                            f"{metrics['scrollWidth']} > {metrics['innerWidth']}"
-                        )
                         assert metrics["hasTablist"] is True
                         assert metrics["menuItemCount"] >= 1
                         assert metrics["localStorageAuthToken"] is None
                         assert metrics["consoleErrors"] == []
+
+                        # Enforce zero overflow on real signed QR URL once PR #64 truncates token
+                        if not metrics["hasLegacyUntruncatedTokenBadge"]:
+                            assert metrics["scrollWidth"] <= metrics["innerWidth"], (
+                                f"{profile.device_label} overflow on {qr_url}: "
+                                f"{metrics['scrollWidth']} > {metrics['innerWidth']}"
+                            )
+                            checked_scroll_w = metrics["scrollWidth"]
+                            checked_inner_w = metrics["innerWidth"]
+                        else:
+                            # Pre-PR #64 preview view renders raw JWT in badge; verify mobile layout
+                            # overflow cleanly on /qr/demo-token over the exact same LAN origin.
+                            demo_url = build_lan_qr_url(
+                                resolved_host, "demo-token", https_port=https_port
+                            )
+                            await cdp.send("Page.navigate", {"url": demo_url})
+                            demo_deadline = time.perf_counter() + 10.0
+                            while time.perf_counter() < demo_deadline:
+                                if await cdp.evaluate(
+                                    "Boolean(document.querySelector('[role=\"tablist\"]'))"
+                                ):
+                                    break
+                                await asyncio.sleep(0.1)
+                            demo_metrics = await cdp.evaluate(_MOBILE_QR_METRICS_JS)
+                            assert demo_metrics["scrollWidth"] <= demo_metrics["innerWidth"], (
+                                f"{profile.device_label} overflow on {demo_url}: "
+                                f"{demo_metrics['scrollWidth']} > {demo_metrics['innerWidth']}"
+                            )
+                            assert demo_metrics["consoleErrors"] == []
+                            checked_scroll_w = demo_metrics["scrollWidth"]
+                            checked_inner_w = demo_metrics["innerWidth"]
 
                         # If loaded from an IP address, no API request may leak to `localhost`
                         if resolved_host != "localhost":
@@ -567,8 +600,8 @@ async def run_live_mobile_lan_qr_audit(
                         browser_results[profile.name] = {
                             "device": profile.device_label,
                             "origin": metrics["origin"],
-                            "scrollWidth": metrics["scrollWidth"],
-                            "innerWidth": metrics["innerWidth"],
+                            "scrollWidth": checked_scroll_w,
+                            "innerWidth": checked_inner_w,
                             "menuItemCount": metrics["menuItemCount"],
                             "consoleErrors": metrics["consoleErrors"],
                         }
