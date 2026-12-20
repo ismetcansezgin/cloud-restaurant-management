@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -20,10 +21,15 @@ from .db import set_tenant_context
 from .models import RestaurantTable, Tenant
 from .security import QRTokenPayload, TokenError, decode_qr_token
 
+logger = logging.getLogger(__name__)
+
 QR_INVALID_TOKEN_DETAIL = (
     "This table QR code is invalid or has expired. Please ask your waiter for assistance."
 )
 QR_RATE_LIMIT_DETAIL = "Too many QR requests. Please wait a moment and try again."
+QR_SERVER_ERROR_DETAIL = (
+    "Unable to process this table QR request right now. Please ask your waiter for assistance."
+)
 
 _QR_ROUTE_RE = re.compile(r"^/api/v1/qr/(?P<token>[^/]+)/(?P<subpath>.+)$")
 _MAX_CLIENT_IP_LENGTH = 64
@@ -236,6 +242,22 @@ def _too_many_requests_response(decision: RateLimitDecision) -> JSONResponse:
     )
 
 
+def _invalid_qr_response(decision: RateLimitDecision) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": QR_INVALID_TOKEN_DETAIL},
+        headers=_rate_limit_headers(decision),
+    )
+
+
+def _server_error_qr_response(decision: RateLimitDecision) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": QR_SERVER_ERROR_DETAIL},
+        headers=_rate_limit_headers(decision),
+    )
+
+
 class QRRateLimitMiddleware(BaseHTTPMiddleware):
     """Enforce Redis rate limiting and abuse protection on `/api/v1/qr/{token}/*` routes."""
 
@@ -263,11 +285,7 @@ class QRRateLimitMiddleware(BaseHTTPMiddleware):
             )
             if not decision.allowed:
                 return _too_many_requests_response(decision)
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"detail": QR_INVALID_TOKEN_DETAIL},
-                headers=_rate_limit_headers(decision),
-            )
+            return _invalid_qr_response(decision)
 
         try:
             payload = decode_qr_token(match.token, settings=settings)
@@ -280,7 +298,16 @@ class QRRateLimitMiddleware(BaseHTTPMiddleware):
             )
             if not decision.allowed:
                 return _too_many_requests_response(decision)
-            response = await call_next(request)
+            if match.action == "read":
+                return _invalid_qr_response(decision)
+            try:
+                response = await call_next(request)
+            except Exception:
+                logger.exception(
+                    "qr_request_unhandled_error",
+                    extra={"fields": {"method": request.method, "action": match.action}},
+                )
+                return _server_error_qr_response(decision)
             for header_name, header_value in _rate_limit_headers(decision).items():
                 response.headers[header_name] = header_value
             return response
@@ -304,7 +331,14 @@ class QRRateLimitMiddleware(BaseHTTPMiddleware):
         if not decision.allowed:
             return _too_many_requests_response(decision)
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception(
+                "qr_request_unhandled_error",
+                extra={"fields": {"method": request.method, "action": match.action}},
+            )
+            return _server_error_qr_response(decision)
         for header_name, header_value in _rate_limit_headers(decision).items():
             response.headers[header_name] = header_value
         return response
