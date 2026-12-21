@@ -21,6 +21,7 @@ Verifies the Day 19 Cashier Portal edge cases end-to-end against the live Docker
 
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -330,6 +331,9 @@ async def test_day19_cashier_merged_checks_partial_ready_blocking_and_bill_histo
         assert preview_seating_2["items"][0]["menu_item_id"] == item_b["id"]
         assert preview_seating_2["items"][0]["quantity"] == 1
 
+        # Ensure Bill #2 closes in a later whole second because billing-reports-service
+        # truncates `closed_at` via `.replace(microsecond=0)`.
+        await asyncio.sleep(1.05)
         close_2_res = await client.post(
             f"{live_tls_base_url}/api/v1/bills/close",
             headers=headers["cashier"],
