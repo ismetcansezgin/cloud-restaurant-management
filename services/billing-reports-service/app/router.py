@@ -542,10 +542,12 @@ async def close_table_bill(
 )
 async def get_closed_bill_detail(
     bill_id: UUID,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_active_bills_role)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> ClosedBillResponse:
     """Retrieve a single closed printable check for the authenticated tenant (FR-2)."""
+    response.headers["Cache-Control"] = "no-store"
     row = (
         await session.execute(
             select(Bill, RestaurantTable)
