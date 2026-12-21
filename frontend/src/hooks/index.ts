@@ -27,3 +27,8 @@ export {
   type UseQrOrderingOptions,
   type UseQrOrderingResult,
 } from "./useQrOrdering";
+export {
+  useCashierBilling,
+  type CashierPortalMode,
+  type UseCashierBillingResult,
+} from "./useCashierBilling";
