@@ -18,6 +18,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { useKdsQueue } from "@/hooks/useKdsQueue";
+import { useQrOrdering } from "@/hooks/useQrOrdering";
 import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
 import { useWaiterOrderDrawer } from "@/hooks/useWaiterOrderDrawer";
 import { ENV } from "@/lib/env";
@@ -31,19 +32,10 @@ import {
   filterKdsOrders,
   type KdsSourceFilter,
 } from "@/lib/kdsTicket";
-import {
-  PREVIEW_QR_MENU,
-  QR_ORDER_CONFIRMED_MESSAGE,
-  addItemToQrCart,
-  buildQrOrderPayload,
-  removeQrCartItem,
-  updateQrCartItemNotes,
-  updateQrCartItemQuantity,
-  type QrCartItem,
-} from "@/lib/qrCart";
+import { QR_ORDER_CONFIRMED_MESSAGE } from "@/lib/qrCart";
 import { PREVIEW_TABLES } from "@/lib/tablePlan";
 import { formatTableReadyBannerText } from "@/lib/waiterOrder";
-import type { NewOrderEvent, QrMenuItemDto } from "@/types/api";
+import type { NewOrderEvent } from "@/types/api";
 
 interface PortalShellCardProps {
   title: string;
@@ -788,67 +780,59 @@ export function KdsView() {
 
 export function QrOrderView() {
   const { token } = useParams<{ token: string }>();
-  const { showToast } = useToast();
+  const {
+    mode,
+    menu,
+    cart,
+    trackedOrders,
+    isLoadingMenu,
+    isRefreshingMenu,
+    friendlyError,
+    isSubmittingOrder,
+    submitError,
+    confirmationMessage,
+    isPollingStatus,
+    isRefreshingStatus,
+    refreshMenu,
+    refreshOrderStatuses,
+    addItem,
+    updateQuantity,
+    updateNotes,
+    removeItem,
+    clearCart,
+    confirmOrder,
+    dismissConfirmation,
+  } = useQrOrdering({ token });
 
-  const [cart, setCart] = useState<QrCartItem[]>([]);
-  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
-    null,
-  );
-
-  const handleAddItem = (item: QrMenuItemDto) => {
-    const result = addItemToQrCart(cart, item);
-    setCart(result.items);
-    if (result.error) {
-      showToast({
-        title: result.error,
-        description: `${item.name} cannot be ordered right now.`,
-        variant: "warning",
-      });
-    }
-  };
-
-  const handleUpdateQuantity = (menuItemId: string, nextQuantity: number) => {
-    setCart((prev) => updateQrCartItemQuantity(prev, menuItemId, nextQuantity));
-  };
-
-  const handleUpdateNotes = (menuItemId: string, notes: string) => {
-    setCart((prev) => updateQrCartItemNotes(prev, menuItemId, notes));
-  };
-
-  const handleRemoveItem = (menuItemId: string) => {
-    setCart((prev) => removeQrCartItem(prev, menuItemId));
-  };
-
-  const handleClearCart = () => {
-    setCart([]);
-  };
-
-  const handleConfirmOrder = () => {
-    const payload = buildQrOrderPayload(cart);
-    if (payload.items.length === 0) return;
-
-    setCart([]);
-    setConfirmationMessage(QR_ORDER_CONFIRMED_MESSAGE);
-    showToast({
-      title: QR_ORDER_CONFIRMED_MESSAGE,
-      description: `${payload.items.length} dish line(s) queued for ${PREVIEW_QR_MENU.table_name}.`,
-      variant: "success",
-    });
-  };
+  const resolvedConfirmation = confirmationMessage
+    ? confirmationMessage || QR_ORDER_CONFIRMED_MESSAGE
+    : null;
 
   return (
     <QrMobileMenuLayout
-      menu={PREVIEW_QR_MENU}
+      menu={menu}
       cart={cart}
-      tokenLabel={token ?? "demo-token"}
-      confirmationMessage={confirmationMessage}
-      onDismissConfirmation={() => setConfirmationMessage(null)}
-      onAddItem={handleAddItem}
-      onUpdateQuantity={handleUpdateQuantity}
-      onUpdateNotes={handleUpdateNotes}
-      onRemoveItem={handleRemoveItem}
-      onClearCart={handleClearCart}
-      onConfirmOrder={handleConfirmOrder}
+      isLoading={isLoadingMenu}
+      friendlyError={friendlyError}
+      onRetry={() => void refreshMenu()}
+      onRefreshMenu={mode === "live" ? () => void refreshMenu() : undefined}
+      isRefreshingMenu={isRefreshingMenu}
+      tokenLabel={mode === "preview" ? "demo-token" : null}
+      isDemoMode={mode === "preview"}
+      confirmationMessage={resolvedConfirmation}
+      onDismissConfirmation={dismissConfirmation}
+      trackedOrders={trackedOrders}
+      isPollingStatus={isPollingStatus}
+      isRefreshingStatus={isRefreshingStatus}
+      onRefreshOrderStatus={() => void refreshOrderStatuses()}
+      onAddItem={addItem}
+      onUpdateQuantity={updateQuantity}
+      onUpdateNotes={updateNotes}
+      onRemoveItem={removeItem}
+      onClearCart={clearCart}
+      onConfirmOrder={() => void confirmOrder()}
+      isSubmittingOrder={isSubmittingOrder}
+      submitError={submitError}
     />
   );
 }
