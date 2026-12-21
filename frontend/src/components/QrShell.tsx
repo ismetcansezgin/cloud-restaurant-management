@@ -23,7 +23,7 @@ export function QrShell() {
   };
 
   return (
-    <div className="min-h-screen bg-surface-base text-ink-primary transition-colors">
+    <div className="min-h-screen overflow-x-hidden bg-surface-base text-ink-primary transition-colors">
       <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">

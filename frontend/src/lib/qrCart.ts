@@ -1,16 +1,61 @@
 import type {
   CreateQrOrderRequest,
   OrderItemInput,
+  OrderItemOut,
+  OrderResponse,
+  OrderStatus,
   QrMenuItemDto,
   QrMenuResponse,
+  QrOrderStatusResponse,
 } from "../types/api";
 
 export const QR_SOLD_OUT_MESSAGE = "This item is currently sold out";
 export const QR_ORDER_CONFIRMED_MESSAGE =
   "Your order has been sent to the kitchen";
+export const QR_INVALID_TOKEN_MESSAGE =
+  "This table QR code is invalid or has expired. Please ask your waiter for assistance.";
+export const QR_RATE_LIMIT_MESSAGE =
+  "Too many QR requests. Please wait a moment and try again.";
+export const QR_NETWORK_ERROR_MESSAGE =
+  "We couldn't reach the restaurant right now. Please check your connection and try again.";
+export const QR_DEMO_TOKEN = "demo-token";
+export const QR_STATUS_POLL_INTERVAL_MS = 4_000;
 export const QR_MAX_NOTE_LENGTH = 250;
 export const QR_MAX_CART_LINES = 50;
 export const QR_CATEGORY_ALL = "All";
+
+export type QrErrorKind =
+  | "invalid_token"
+  | "rate_limited"
+  | "sold_out"
+  | "network"
+  | "unknown";
+
+export interface QrFriendlyError {
+  kind: QrErrorKind;
+  title: string;
+  message: string;
+  canRetry: boolean;
+  soldOutItemId?: string | null;
+}
+
+export interface QrTrackedOrder {
+  order_id: string;
+  status: OrderStatus;
+  items: OrderItemOut[];
+  subtotal: string;
+  currency: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QrOrderStatusMeta {
+  label: string;
+  description: string;
+  badgeVariant: "neutral" | "info" | "warning" | "success" | "danger";
+  stepIndex: number;
+  isTerminal: boolean;
+}
 
 export interface QrCartItem {
   menu_item_id: string;
@@ -373,4 +418,245 @@ export function buildQrOrderPayload(
     });
 
   return { items };
+}
+
+/**
+ * Return `true` only when the route token matches the offline viewport demo token (`demo-token`).
+ */
+export function isQrDemoToken(token: string | undefined | null): boolean {
+  return (token ?? "").trim() === QR_DEMO_TOKEN;
+}
+
+/**
+ * Map HTTP / network error codes to sanitized, guest-friendly QR error states.
+ * Never leaks raw error messages, internal details, or stack traces.
+ */
+export function classifyQrError(
+  status: number,
+  detail?: string | null,
+  soldOutItemId?: string | null,
+): QrFriendlyError {
+  const isSoldOutStatus =
+    status === 409 ||
+    (status === 400 &&
+      (Boolean(soldOutItemId) ||
+        (detail ?? "").toLowerCase().includes("sold out")));
+  if (isSoldOutStatus) {
+    return {
+      kind: "sold_out",
+      title: "Item currently sold out",
+      message: QR_SOLD_OUT_MESSAGE,
+      canRetry: false,
+      soldOutItemId: soldOutItemId ?? null,
+    };
+  }
+  if (status === 400 || status === 401 || status === 403 || status === 404) {
+    return {
+      kind: "invalid_token",
+      title: "Invalid or expired table QR code",
+      message: QR_INVALID_TOKEN_MESSAGE,
+      canRetry: false,
+    };
+  }
+  if (status === 429) {
+    return {
+      kind: "rate_limited",
+      title: "Too many requests",
+      message: QR_RATE_LIMIT_MESSAGE,
+      canRetry: true,
+    };
+  }
+  if (status === 0 || status >= 500) {
+    return {
+      kind: "network",
+      title: "Menu temporarily unavailable",
+      message: QR_NETWORK_ERROR_MESSAGE,
+      canRetry: true,
+    };
+  }
+  return {
+    kind: "unknown",
+    title: "Unable to complete request",
+    message: QR_NETWORK_ERROR_MESSAGE,
+    canRetry: true,
+  };
+}
+
+/**
+ * Describe each customer-facing order status with badge variant, progress step, and terminal flag.
+ */
+export function getQrOrderStatusMeta(status: OrderStatus): QrOrderStatusMeta {
+  switch (status) {
+    case "pending":
+      return {
+        label: "Sent to Kitchen",
+        description: "Your order is waiting in the kitchen queue.",
+        badgeVariant: "info",
+        stepIndex: 0,
+        isTerminal: false,
+      };
+    case "preparing":
+      return {
+        label: "Preparing",
+        description: "The kitchen is preparing your dishes now.",
+        badgeVariant: "warning",
+        stepIndex: 1,
+        isTerminal: false,
+      };
+    case "ready":
+      return {
+        label: "Ready to Serve",
+        description: "Your order is ready and on its way to your table.",
+        badgeVariant: "success",
+        stepIndex: 2,
+        isTerminal: false,
+      };
+    case "delivered":
+      return {
+        label: "Delivered",
+        description: "Served to your table. Enjoy your meal!",
+        badgeVariant: "success",
+        stepIndex: 3,
+        isTerminal: true,
+      };
+    case "paid":
+      return {
+        label: "Paid",
+        description: "Bill settled. Thank you for dining with us!",
+        badgeVariant: "neutral",
+        stepIndex: 3,
+        isTerminal: true,
+      };
+    case "cancelled":
+      return {
+        label: "Cancelled",
+        description: "This order was cancelled. Ask your waiter for help.",
+        badgeVariant: "danger",
+        stepIndex: -1,
+        isTerminal: true,
+      };
+  }
+}
+
+/**
+ * Return `true` if any tracked QR order is still active (non-terminal).
+ */
+export function shouldPollQrOrders(
+  orders: readonly Pick<QrTrackedOrder, "status">[],
+): boolean {
+  return orders.some((order) => !getQrOrderStatusMeta(order.status).isTerminal);
+}
+
+/**
+ * Build a tracked customer order entry from a freshly created `OrderResponse`.
+ */
+export function createTrackedOrderFromResponse(
+  response: OrderResponse,
+): QrTrackedOrder {
+  return {
+    order_id: response.order_id,
+    status: response.status,
+    items: response.items.map((item) => ({ ...item })),
+    subtotal: response.subtotal,
+    currency: response.currency,
+    created_at: response.created_at,
+    updated_at: response.created_at,
+  };
+}
+
+/**
+ * Merge a polled `QrOrderStatusResponse` immutably and recompute exact minor-unit subtotal.
+ * Returns the original array reference when `order_id` is not found.
+ */
+export function mergeQrOrderStatusUpdate(
+  orders: readonly QrTrackedOrder[],
+  update: QrOrderStatusResponse,
+): QrTrackedOrder[] {
+  const index = orders.findIndex((order) => order.order_id === update.order_id);
+  if (index === -1) {
+    return orders as QrTrackedOrder[];
+  }
+
+  let subtotalCents = 0;
+  const nextItems = update.items.map((item) => {
+    subtotalCents += parsePriceToCents(item.line_total);
+    return { ...item };
+  });
+
+  const next = [...orders];
+  next[index] = {
+    ...orders[index],
+    status: update.status,
+    items: nextItems,
+    subtotal: formatCentsToDecimal(subtotalCents),
+    updated_at: update.updated_at,
+  };
+  return next;
+}
+
+/**
+ * Immutably mark a menu item as sold out after a `409` stock conflict.
+ */
+export function markQrMenuItemSoldOut(
+  menu: QrMenuResponse | null,
+  menuItemId: string,
+): QrMenuResponse | null {
+  if (!menu) {
+    return menu;
+  }
+  const index = menu.items.findIndex((item) => item.id === menuItemId);
+  if (index === -1 || menu.items[index].is_sold_out) {
+    return menu;
+  }
+  const nextItems = [...menu.items];
+  nextItems[index] = { ...menu.items[index], is_sold_out: true };
+  return { ...menu, items: nextItems };
+}
+
+/**
+ * Remove any cart lines whose menu item is now sold out and report their names.
+ */
+export function pruneSoldOutItemsFromQrCart(
+  cart: readonly QrCartItem[],
+  menuItems: readonly QrMenuItemDto[],
+): { items: QrCartItem[]; removedNames: string[] } {
+  const soldOutIds = new Set<string>();
+  for (const item of menuItems) {
+    if (item.is_sold_out) {
+      soldOutIds.add(item.id);
+    }
+  }
+  if (soldOutIds.size === 0 || cart.length === 0) {
+    return { items: cart as QrCartItem[], removedNames: [] };
+  }
+
+  const kept: QrCartItem[] = [];
+  const removedNames: string[] = [];
+  for (const line of cart) {
+    if (soldOutIds.has(line.menu_item_id)) {
+      removedNames.push(line.name);
+    } else {
+      kept.push(line);
+    }
+  }
+
+  if (removedNames.length === 0) {
+    return { items: cart as QrCartItem[], removedNames: [] };
+  }
+  return { items: kept, removedNames };
+}
+
+/**
+ * Hash a table QR token into a deterministic, short `sessionStorage` key
+ * so raw signed JWT tokens are never persisted as storage keys.
+ */
+export function buildQrTrackedOrdersStorageKey(token: string): string {
+  const input = token.trim();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, "0");
+  return `crm_qr_orders_${hex}`;
 }

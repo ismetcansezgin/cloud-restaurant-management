@@ -21,3 +21,9 @@ export {
   type UseKdsQueueOptions,
   type UseKdsQueueResult,
 } from "./useKdsQueue";
+export {
+  useQrOrdering,
+  type QrOrderingMode,
+  type UseQrOrderingOptions,
+  type UseQrOrderingResult,
+} from "./useQrOrdering";
