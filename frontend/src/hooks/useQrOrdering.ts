@@ -521,11 +521,17 @@ export function useQrOrdering({
       if (!mountedRef.current) return;
 
       if (err instanceof ApiClientError) {
-        if (err.status === 409) {
-          const soldOutId =
-            typeof err.payload?.menu_item_id === "string"
-              ? err.payload.menu_item_id
-              : null;
+        const soldOutId =
+          typeof err.payload?.menu_item_id === "string"
+            ? err.payload.menu_item_id
+            : null;
+        const isSoldOutError =
+          err.status === 409 ||
+          (err.status === 400 &&
+            (Boolean(soldOutId) ||
+              err.message.toLowerCase().includes("sold out")));
+
+        if (isSoldOutError) {
           if (soldOutId) {
             setMenu((prev) => markQrMenuItemSoldOut(prev, soldOutId));
             const nextCart = removeQrCartItem(cartRef.current, soldOutId);
@@ -543,9 +549,16 @@ export function useQrOrdering({
           return;
         }
 
-        if (isInvalidTokenStatus(err.status)) {
+        if (err.status === 401 || err.status === 403 || err.status === 404) {
           setMenu(null);
           setFriendlyError(classifyQrError(err.status));
+          return;
+        }
+
+        if (err.status === 400) {
+          setSubmitError(
+            "Unable to submit your order. Please review your cart and try again.",
+          );
           return;
         }
 

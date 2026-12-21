@@ -60,6 +60,16 @@ test("classifyQrError sanitizes raw details/stack traces and maps statuses clean
   assert.equal(soldOutErr.message, QR_SOLD_OUT_MESSAGE);
   assert.equal(soldOutErr.soldOutItemId, "item-123");
 
+  const soldOut400Err = classifyQrError(
+    400,
+    "This item is currently sold out",
+    "item-400",
+  );
+  assert.equal(soldOut400Err.kind, "sold_out");
+  assert.equal(soldOut400Err.canRetry, false);
+  assert.equal(soldOut400Err.message, QR_SOLD_OUT_MESSAGE);
+  assert.equal(soldOut400Err.soldOutItemId, "item-400");
+
   for (const status of [0, 500, 502, 503]) {
     const netErr = classifyQrError(status, leakedTraceback);
     assert.equal(netErr.kind, "network");
@@ -231,6 +241,8 @@ test("useQrOrdering hook, QR UI components, QrShell, and RouteViews satisfy Day 
   assert.match(hookSource, /\bQR_STATUS_POLL_INTERVAL_MS\b/);
   assert.match(hookSource, /\bisQrDemoToken\b/);
   assert.match(hookSource, /err\.status === 409/);
+  assert.match(hookSource, /err\.status === 400/);
+  assert.match(hookSource, /sold out/);
   assert.match(hookSource, /sessionStorage/);
 
   const hooksBarrel = readFileSync(

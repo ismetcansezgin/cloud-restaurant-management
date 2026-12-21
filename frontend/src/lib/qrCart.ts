@@ -433,9 +433,23 @@ export function isQrDemoToken(token: string | undefined | null): boolean {
  */
 export function classifyQrError(
   status: number,
-  _detail?: string | null,
+  detail?: string | null,
   soldOutItemId?: string | null,
 ): QrFriendlyError {
+  const isSoldOutStatus =
+    status === 409 ||
+    (status === 400 &&
+      (Boolean(soldOutItemId) ||
+        (detail ?? "").toLowerCase().includes("sold out")));
+  if (isSoldOutStatus) {
+    return {
+      kind: "sold_out",
+      title: "Item currently sold out",
+      message: QR_SOLD_OUT_MESSAGE,
+      canRetry: false,
+      soldOutItemId: soldOutItemId ?? null,
+    };
+  }
   if (status === 400 || status === 401 || status === 403 || status === 404) {
     return {
       kind: "invalid_token",
@@ -450,15 +464,6 @@ export function classifyQrError(
       title: "Too many requests",
       message: QR_RATE_LIMIT_MESSAGE,
       canRetry: true,
-    };
-  }
-  if (status === 409) {
-    return {
-      kind: "sold_out",
-      title: "Item currently sold out",
-      message: QR_SOLD_OUT_MESSAGE,
-      canRetry: false,
-      soldOutItemId: soldOutItemId ?? null,
     };
   }
   if (status === 0 || status >= 500) {
