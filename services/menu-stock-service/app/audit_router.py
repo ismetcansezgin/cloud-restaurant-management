@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -134,6 +134,7 @@ def _iter_audit_csv(rows: Sequence[AuditLog]) -> Iterator[str]:
     responses={200: {"content": {"text/csv": {}}}},
 )
 async def list_audit_logs(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
     action: Annotated[str | None, Query()] = None,
@@ -191,12 +192,16 @@ async def list_audit_logs(
         return StreamingResponse(
             _iter_audit_csv(rows),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="audit-logs.csv"'},
+            headers={
+                "Content-Disposition": 'attachment; filename="audit-logs.csv"',
+                "Cache-Control": "no-store",
+            },
         )
 
     count_stmt = select(func.count(AuditLog.id)).where(*conditions)
     total = int((await session.execute(count_stmt)).scalar_one() or 0)
     rows = (await session.execute(rows_stmt)).scalars().all()
+    response.headers["Cache-Control"] = "no-store"
     return AuditLogListResponse(
         total=total,
         items=[_to_audit_log_out(row) for row in rows],
