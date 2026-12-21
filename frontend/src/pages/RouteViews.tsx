@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import {
+  CashierActiveBillsList,
+  CashierCheckPanel,
+  CashierHistoryTable,
+  PrintableCheckModal,
+} from "@/components/cashier";
 import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
 import { QrMobileMenuLayout } from "@/components/qr";
-import { TableStatusBadge } from "@/components/TableStatusBadge";
 import {
   Badge,
   EmptyState,
@@ -17,10 +22,12 @@ import {
 } from "@/components/waiter";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
+import { useCashierBilling } from "@/hooks/useCashierBilling";
 import { useKdsQueue } from "@/hooks/useKdsQueue";
 import { useQrOrdering } from "@/hooks/useQrOrdering";
 import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
 import { useWaiterOrderDrawer } from "@/hooks/useWaiterOrderDrawer";
+import { formatCashierMoney } from "@/lib/cashierBilling";
 import { ENV } from "@/lib/env";
 import {
   createKdsAudioAlert,
@@ -838,17 +845,228 @@ export function QrOrderView() {
 }
 
 export function CashierView() {
+  const realtime = useRealtime();
+  const {
+    mode,
+    filteredBills,
+    summary,
+    filter,
+    selectedTableId,
+    selectedPreview,
+    history,
+    paymentMethod,
+    canCloseRole,
+    isLoading,
+    isRefreshing,
+    isPreviewLoading,
+    isClosingBill,
+    isReceiptLoading,
+    error,
+    unreadyAlert,
+    printableBill,
+    lastClosedBill,
+    lastSyncedAt,
+    setFilter,
+    setSelectedTableId,
+    setPaymentMethod,
+    refreshAll,
+    refreshSelectedPreview,
+    closeSelectedBill,
+    openPreviewReceipt,
+    openHistoryReceipt,
+    closePrintableModal,
+    dismissLastClosed,
+    enterPreviewMode,
+    exitPreviewMode,
+  } = useCashierBilling();
+
+  const syncedTimeLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
+
   return (
     <PortalShellCard
       title="Cashier Billing & Checkout"
       route="/cashier"
       roles="cashier, manager (close: cashier only)"
-      requirements="US-4, FR-2, Scenario 2"
-      description="Digital check preview, unready-order guard, and atomic Close Bill workflow."
+      requirements="US-4, FR-2, NFR-8, NFR-11, Scenario 2"
+      description="Open table checks, itemized digital bill breakdown with tax, unready-order guard, atomic Close Bill workflow, and printable receipts."
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <TableStatusBadge status="occupied" />
-        <TableStatusBadge status="empty" />
+      <div className="space-y-5">
+        {/* Live Sync & Summary Toolbar */}
+        <div
+          data-testid="cashier-sync-toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-muted/60 px-4 py-3 text-xs print:hidden"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
+            <Badge
+              variant={mode === "live" ? "info" : "warning"}
+              size="sm"
+              dot
+            >
+              {mode === "live" ? "Live API + WS" : "Offline Preview"}
+            </Badge>
+            <Badge
+              variant={realtime.isConnected ? "success" : "neutral"}
+              size="sm"
+            >
+              WS: {realtime.status}
+            </Badge>
+            {syncedTimeLabel && <span>Synced: {syncedTimeLabel}</span>}
+            <Badge variant="brand" size="sm">
+              Open: {summary.activeTableCount}
+            </Badge>
+            <Badge variant="success" size="sm">
+              Ready: {summary.readyToCloseCount}
+            </Badge>
+            <Badge variant="warning" size="sm">
+              Blocked: {summary.blockedCount}
+            </Badge>
+            <Badge variant="neutral" size="sm">
+              Open Total:{" "}
+              {formatCashierMoney(summary.totalOpenAmount, summary.currency)}
+            </Badge>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {mode === "live" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void refreshAll()}
+                  disabled={isRefreshing || isLoading}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                >
+                  {isRefreshing ? "Syncing..." : "Refresh Bills"}
+                </button>
+                {error && (
+                  <button
+                    type="button"
+                    onClick={enterPreviewMode}
+                    className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                  >
+                    Load Offline Preview
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={exitPreviewMode}
+                className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-semibold text-brand-contrast hover:opacity-95"
+              >
+                Back to Live API
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Last Closed Bill Confirmation Banner */}
+        {lastClosedBill && (
+          <div
+            role="status"
+            data-testid="cashier-closed-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-700/80 dark:bg-emerald-950/60 dark:text-emerald-100 print:hidden"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="success" size="sm" dot>
+                Bill Closed
+              </Badge>
+              <span className="font-bold">
+                {lastClosedBill.table_name} settled (
+                {formatCashierMoney(
+                  lastClosedBill.grand_total,
+                  lastClosedBill.currency,
+                )}{" "}
+                via {lastClosedBill.payment_method.toUpperCase()})
+              </span>
+              <span className="opacity-85">
+                · Table reset to Empty (Green) on waiter tablets.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void openHistoryReceipt(lastClosedBill.bill_id)}
+                className="rounded-md border border-emerald-400/70 bg-white/80 px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-white dark:bg-slate-900/70 dark:text-emerald-100"
+              >
+                View Receipt
+              </button>
+              <button
+                type="button"
+                onClick={dismissLastClosed}
+                className="rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active Bills + Digital Check Panel */}
+        {isLoading && filteredBills.length === 0 ? (
+          <LoadingState label="Loading open table bills from /api/v1/bills/active..." />
+        ) : error && summary.activeTableCount === 0 ? (
+          <div className="space-y-3">
+            <ErrorState
+              title="Could not load open table bills"
+              message={error}
+              onRetry={() => void refreshAll()}
+            />
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={enterPreviewMode}
+                className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+              >
+                Load Offline Preview
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,340px)_1fr] print:hidden">
+            <CashierActiveBillsList
+              bills={filteredBills}
+              summary={summary}
+              filter={filter}
+              selectedTableId={selectedTableId}
+              onFilterChange={setFilter}
+              onSelectTable={setSelectedTableId}
+            />
+
+            <CashierCheckPanel
+              preview={selectedPreview}
+              isLoading={isPreviewLoading}
+              paymentMethod={paymentMethod}
+              canCloseRole={canCloseRole}
+              isClosingBill={isClosingBill}
+              unreadyAlert={unreadyAlert}
+              onPaymentMethodChange={setPaymentMethod}
+              onCloseBill={() => void closeSelectedBill()}
+              onOpenPrintPreview={openPreviewReceipt}
+              onRefreshPreview={() => void refreshSelectedPreview()}
+            />
+          </div>
+        )}
+
+        {/* Recently Closed Bill History */}
+        <div className="print:hidden">
+          <CashierHistoryTable
+            history={history}
+            isReceiptLoading={isReceiptLoading}
+            onViewReceipt={(billId) => void openHistoryReceipt(billId)}
+          />
+        </div>
+
+        {/* Printable Check / Closed Receipt Modal */}
+        <PrintableCheckModal
+          bill={printableBill}
+          onClose={closePrintableModal}
+        />
       </div>
     </PortalShellCard>
   );
