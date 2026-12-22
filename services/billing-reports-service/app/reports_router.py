@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.auth import CurrentUser, require_manager
 from shared.db import get_tenant_db_session
-from shared.models import Bill, Order, OrderItem, PaymentMethod
+from shared.models import Bill, Order, OrderItem, OrderStatus, PaymentMethod
 
 from .config import BillingReportsServiceSettings
 from .domain import (
@@ -36,6 +36,7 @@ reports_router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 )
 async def get_revenue_report(
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
     from_raw: Annotated[str | None, Query(alias="from")] = None,
@@ -110,6 +111,7 @@ async def get_revenue_report(
                 .where(
                     Order.tenant_id == current_user.tenant_id,
                     Order.bill_id.in_(bill_ids),
+                    Order.status == OrderStatus.PAID.value,
                     OrderItem.tenant_id == current_user.tenant_id,
                 )
                 .order_by(OrderItem.created_at.asc(), OrderItem.id.asc())
@@ -140,4 +142,5 @@ async def get_revenue_report(
             detail=str(exc),
         ) from exc
 
+    response.headers["Cache-Control"] = "no-store"
     return to_revenue_report_response(calc)
