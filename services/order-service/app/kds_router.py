@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -143,6 +143,7 @@ async def _lock_table_then_order(
 
 @router.get("/kds", response_model=KdsQueueResponse)
 async def list_kds_queue(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_chef_or_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> KdsQueueResponse:
@@ -184,6 +185,7 @@ async def list_kds_queue(
             )
         )
 
+    response.headers["Cache-Control"] = "no-store"
     return KdsQueueResponse(orders=orders_out)
 
 
