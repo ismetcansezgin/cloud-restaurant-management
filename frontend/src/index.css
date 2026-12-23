@@ -49,3 +49,79 @@
   --color-table-awaiting-fg: 253 230 138;
   --color-table-awaiting-border: 245 158 11;
 }
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  [role="button"],
+  [role="tab"] {
+    touch-action: manipulation;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+}
+
+@layer utilities {
+  .min-h-dvh-safe {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .h-dvh-safe {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .max-h-drawer-safe {
+    max-height: 85vh;
+    max-height: 85dvh;
+  }
+
+  .max-h-modal-safe {
+    max-height: 70vh;
+    max-height: 70dvh;
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .pb-safe {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .overscroll-contain-y {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .scrollbar-thin-x {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+}
+
+@media print {
+  .max-h-modal-safe {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
