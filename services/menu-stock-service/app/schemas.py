@@ -77,6 +77,13 @@ class MenuItemUpdateRequest(BaseModel):
             raise ValueError("Field cannot be blank.")
         return normalized
 
+    @model_validator(mode="after")
+    def reject_explicit_null_fields(self) -> MenuItemUpdateRequest:
+        for field_name in ("name", "category", "price", "is_available"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"Field '{field_name}' cannot be null.")
+        return self
+
 
 class MenuItemStockUpdateRequest(BaseModel):
     """Manager-only absolute stock adjustment payload (FR-6)."""
