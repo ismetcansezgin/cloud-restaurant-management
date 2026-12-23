@@ -110,7 +110,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-label="Notifications"
-        className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
+        className="pointer-events-none fixed inset-x-3 bottom-4 z-50 flex flex-col gap-2 pb-safe sm:inset-x-auto sm:right-4 sm:w-full sm:max-w-sm"
       >
         {toasts.map((toast) => (
           <div
@@ -130,7 +130,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => dismissToast(toast.id)}
               aria-label={`Dismiss ${toast.title}`}
-              className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold opacity-80 hover:opacity-100"
+              className="min-h-[32px] min-w-[32px] shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold opacity-80 hover:opacity-100"
             >
               ✕
             </button>

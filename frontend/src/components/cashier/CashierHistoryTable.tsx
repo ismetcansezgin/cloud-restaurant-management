@@ -42,7 +42,7 @@ export function CashierHistoryTable({
           description="Bills closed during this shift will appear here with printable receipts."
         />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line-subtle">
+        <div className="scrollbar-thin-x overflow-x-auto rounded-xl border border-line-subtle">
           <table className="w-full min-w-[480px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-line-subtle bg-surface-muted text-ink-secondary">
@@ -96,7 +96,7 @@ export function CashierHistoryTable({
                         type="button"
                         disabled={isReceiptLoading}
                         onClick={() => onViewReceipt(item.bill_id)}
-                        className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1 text-[11px] font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                        className="min-h-[34px] whitespace-nowrap rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1 text-[11px] font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
                       >
                         View Receipt
                       </button>

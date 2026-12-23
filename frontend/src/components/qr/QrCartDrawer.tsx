@@ -79,7 +79,7 @@ export function QrCartDrawer({
         aria-modal="true"
         aria-labelledby="qr-cart-drawer-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line-subtle bg-surface-elevated shadow-2xl sm:h-full sm:max-h-none sm:max-w-md sm:rounded-none sm:rounded-l-2xl"
+        className="max-h-drawer-safe flex w-full flex-col overflow-hidden rounded-t-2xl border border-line-subtle bg-surface-elevated shadow-2xl sm:h-full sm:max-h-none sm:max-w-md sm:rounded-none sm:rounded-l-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-line-subtle px-4 py-3.5 sm:px-5">
@@ -108,7 +108,7 @@ export function QrCartDrawer({
         </div>
 
         {/* Cart Line Items */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="overscroll-contain-y flex-1 overflow-y-auto px-4 py-4 sm:px-5">
           {items.length === 0 ? (
             <EmptyState
               title="Your cart is empty"
@@ -186,7 +186,7 @@ export function QrCartDrawer({
                         </button>
                       </div>
 
-                      <div className="min-w-[160px] flex-1">
+                      <div className="min-w-0 flex-1 sm:min-w-[160px]">
                         <label
                           htmlFor={`qr-note-${item.menu_item_id}`}
                           className="sr-only"
@@ -215,7 +215,7 @@ export function QrCartDrawer({
         </div>
 
         {/* Footer Summary & Submit */}
-        <div className="border-t border-line-subtle bg-surface-elevated px-4 py-4 sm:px-5">
+        <div className="border-t border-line-subtle bg-surface-elevated px-4 pt-4 pb-safe sm:px-5">
           {submitError && (
             <div
               role="alert"
@@ -239,7 +239,7 @@ export function QrCartDrawer({
               type="button"
               onClick={onClearCart}
               disabled={items.length === 0 || isSubmitting}
-              className="rounded-xl border border-line-subtle bg-surface-muted px-3.5 py-2.5 text-xs font-semibold text-ink-secondary hover:text-ink-primary disabled:opacity-50"
+              className="min-h-[44px] rounded-xl border border-line-subtle bg-surface-muted px-3.5 py-2.5 text-xs font-semibold text-ink-secondary hover:text-ink-primary disabled:opacity-50"
             >
               Clear
             </button>
@@ -247,7 +247,7 @@ export function QrCartDrawer({
               type="button"
               onClick={onConfirmOrder}
               disabled={items.length === 0 || isSubmitting}
-              className="flex-1 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-contrast transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-[44px] flex-1 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-brand-contrast transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting ? "Sending Order..." : "Confirm Order"}
             </button>

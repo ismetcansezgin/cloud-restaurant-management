@@ -152,7 +152,7 @@ export function TablePlanGrid({
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <label htmlFor="table-plan-search" className="sr-only">
               Search tables
             </label>
@@ -162,7 +162,7 @@ export function TablePlanGrid({
               value={activeSearch}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search table # or name..."
-              className="w-48 rounded-lg border border-line-subtle bg-surface-base px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none sm:w-56"
+              className="w-full rounded-lg border border-line-subtle bg-surface-base px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none sm:w-56"
             />
           </div>
         </div>
@@ -239,17 +239,17 @@ export function TablePlanGrid({
                   type="button"
                   onClick={() => onSelectTable?.(table)}
                   aria-pressed={isSelected}
-                  className="flex flex-1 flex-col justify-between p-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary"
+                  className="flex flex-1 flex-col justify-between p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary sm:p-4"
                 >
                   <div className="flex w-full items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className={`inline-flex h-8 min-w-[2rem] items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ${meta.numberBadgeClass}`}
+                        className={`inline-flex h-8 min-w-[2rem] shrink-0 items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ${meta.numberBadgeClass}`}
                       >
                         T{table.table_number}
                       </span>
-                      <div>
-                        <p className="text-sm font-bold leading-tight text-ink-primary">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-bold leading-tight text-ink-primary">
                           {table.name}
                         </p>
                         <p className="text-[11px] font-medium opacity-80">

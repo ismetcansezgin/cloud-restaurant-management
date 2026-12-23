@@ -68,13 +68,18 @@ export function WaiterOrderDrawer({
 
   useEffect(() => {
     if (!isOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !isSubmitting) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [isOpen, isSubmitting, onClose]);
 
   const categories = useMemo(
@@ -123,9 +128,9 @@ export function WaiterOrderDrawer({
         data-testid="waiter-order-drawer"
         data-table-id={table.id}
         data-idempotency-key={cartSession.idempotencyKey}
-        className="flex h-full w-full max-w-3xl flex-col bg-surface-elevated text-ink-primary shadow-2xl"
+        className="h-dvh-safe flex w-full max-w-3xl flex-col bg-surface-elevated text-ink-primary shadow-2xl"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle px-5 py-4 pt-safe">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
@@ -169,7 +174,7 @@ export function WaiterOrderDrawer({
           </div>
         </div>
 
-        <div className="grid flex-1 overflow-y-auto md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        <div className="overscroll-contain-y grid flex-1 overflow-y-auto md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           <div className="flex flex-col border-b border-line-subtle p-4 md:border-b-0 md:border-r">
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -403,7 +408,7 @@ export function WaiterOrderDrawer({
                                 )
                               }
                               aria-label={`Decrease ${line.name}`}
-                              className="h-7 w-7 rounded-md text-sm font-bold hover:bg-surface-elevated"
+                              className="h-9 w-9 rounded-md text-sm font-bold hover:bg-surface-elevated"
                             >
                               -
                             </button>
@@ -420,7 +425,7 @@ export function WaiterOrderDrawer({
                                 )
                               }
                               aria-label={`Increase ${line.name}`}
-                              className="h-7 w-7 rounded-md text-sm font-bold hover:bg-surface-elevated"
+                              className="h-9 w-9 rounded-md text-sm font-bold hover:bg-surface-elevated"
                             >
                               +
                             </button>
@@ -454,7 +459,7 @@ export function WaiterOrderDrawer({
               )}
             </div>
 
-            <div className="mt-4 space-y-3 border-t border-line-subtle pt-4">
+            <div className="mt-4 space-y-3 border-t border-line-subtle pt-4 pb-safe">
               <div className="flex items-center justify-between text-sm font-bold">
                 <span>Subtotal</span>
                 <span className="font-mono">
