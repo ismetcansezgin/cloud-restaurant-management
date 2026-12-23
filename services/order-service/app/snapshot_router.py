@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -97,6 +97,7 @@ def _serialize_order_card(order: Order, table: RestaurantTable) -> KdsOrderOut:
 
 @router.get("/snapshot", response_model=RealtimeSnapshotResponse)
 async def get_realtime_snapshot(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
     channels: Annotated[
@@ -230,6 +231,7 @@ async def get_realtime_snapshot(
             elif include_ready_orders and order.status == OrderStatus.READY.value:
                 ready_orders_out.append(card)
 
+    response.headers["Cache-Control"] = "no-store"
     return RealtimeSnapshotResponse(
         tenant_id=current_user.tenant_id,
         role=current_user.role,
