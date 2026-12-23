@@ -470,10 +470,8 @@ async def test_live_day21_m3_gate_all_five_portals_desktop_and_mobile_walkthroug
                         # Chef KDS receives BOTH QR and Waiter tickets live and marks ready (US-2)
                         qr_card = f'article[data-order-id="{qr_oid}"][data-order-source="qr"]'
                         w_card = f'article[data-order-id="{w_oid}"][data-order-source="waiter"]'
-                        await asyncio.gather(
-                            _wait_for_selector(cdp_c, qr_card, timeout_seconds=6.0),
-                            _wait_for_selector(cdp_c, w_card, timeout_seconds=6.0),
-                        )
+                        await _wait_for_selector(cdp_c, qr_card, timeout_seconds=6.0)
+                        await _wait_for_selector(cdp_c, w_card, timeout_seconds=6.0)
                         for card_sel in (qr_card, w_card):
                             await cdp_c.evaluate(
                                 f"""
@@ -626,13 +624,11 @@ async def test_live_day21_m3_gate_all_five_portals_desktop_and_mobile_walkthroug
                             })()
                             """
                         )
-                        await asyncio.gather(
-                            _wait_for_selector(
-                                cdp_mgr, '[data-testid="manager-revenue-kpis"]', timeout_seconds=8.0
-                            ),
-                            _wait_for_selector(
-                                cdp_mgr, '[data-testid="manager-audit-logs"]', timeout_seconds=8.0
-                            ),
+                        await _wait_for_selector(
+                            cdp_mgr, '[data-testid="manager-revenue-kpis"]', timeout_seconds=8.0
+                        )
+                        await _wait_for_selector(
+                            cdp_mgr, '[data-testid="manager-audit-logs"]', timeout_seconds=8.0
                         )
                         mgr_text = str(
                             await cdp_mgr.evaluate(
