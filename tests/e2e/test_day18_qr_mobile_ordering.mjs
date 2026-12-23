@@ -281,7 +281,7 @@ test("useQrOrdering hook, QR UI components, QrShell, and RouteViews satisfy Day 
   );
   assert.match(layoutSource, /\bQrInvalidTokenView\b/);
   assert.match(layoutSource, /\bQrOrderStatusPanel\b/);
-  assert.match(layoutSource, /overflow-x-hidden/);
+  assert.match(layoutSource, /overflow-x-(?:hidden|clip)/);
   assert.match(layoutSource, /min-w-0/);
   assert.match(layoutSource, /overflow-x-auto/);
   assert.match(layoutSource, /flex-wrap/);
@@ -291,7 +291,7 @@ test("useQrOrdering hook, QR UI components, QrShell, and RouteViews satisfy Day 
     "utf8",
   );
   assert.match(qrShellSource, /max-w-2xl/);
-  assert.match(qrShellSource, /overflow-x-hidden/);
+  assert.match(qrShellSource, /overflow-x-(?:hidden|clip)/);
 
   const routeViewsSource = readFileSync(
     resolve(repoRoot, "frontend/src/pages/RouteViews.tsx"),

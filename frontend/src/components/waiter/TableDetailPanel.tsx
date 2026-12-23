@@ -102,7 +102,7 @@ export function TableDetailPanel({
         <p className="text-xs font-semibold text-ink-secondary">
           Quick Status Transition
         </p>
-        <div className="mt-2 grid grid-cols-3 gap-1.5">
+        <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
           {STATUS_ACTIONS.map((action) => {
             const isCurrent = table.status === action.status;
             const meta = TABLE_STATUS_META[action.status];
@@ -113,7 +113,7 @@ export function TableDetailPanel({
                 disabled={isCurrent || isUpdatingStatus || !onChangeStatus}
                 onClick={() => onChangeStatus?.(table, action.status)}
                 aria-pressed={isCurrent}
-                className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed ${
+                className={`min-h-[42px] rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed ${
                   isCurrent
                     ? "border-brand-primary bg-brand-primary text-brand-contrast"
                     : "border-line-subtle bg-surface-muted text-ink-primary hover:bg-surface-base disabled:opacity-60"

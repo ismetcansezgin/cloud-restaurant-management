@@ -82,15 +82,15 @@ export function AppShell() {
   return (
     <div
       data-role-shell={currentUser?.role ?? "guest"}
-      className="min-h-screen bg-surface-base text-ink-primary transition-colors"
+      className="min-h-dvh-safe overflow-x-clip bg-surface-base text-ink-primary transition-colors"
     >
-      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 pt-safe backdrop-blur-sm">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand-primary text-sm font-bold text-brand-contrast">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-sm font-bold text-brand-contrast">
               CR
             </span>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <p className="text-sm font-semibold leading-tight">
                   {roleConfig
@@ -146,7 +146,7 @@ export function AppShell() {
                   type="button"
                   onClick={handleSignOut}
                   disabled={isSigningOut}
-                  className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                  className="min-h-[36px] rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted disabled:opacity-60"
                 >
                   {isSigningOut ? "Signing out..." : "Sign Out"}
                 </button>
@@ -156,7 +156,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={toggleTheme}
-              className="rounded-md border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-primary hover:opacity-90"
+              className="min-h-[36px] rounded-md border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-primary hover:opacity-90"
               aria-label="Toggle color theme"
             >
               {theme === "dark" ? "Light Mode" : "Dark Mode"}
@@ -167,7 +167,7 @@ export function AppShell() {
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-label="Toggle navigation menu"
-              className="rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted md:hidden"
+              className="min-h-[36px] rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted md:hidden"
             >
               {mobileMenuOpen ? "Close" : "Menu"}
             </button>
@@ -193,7 +193,7 @@ export function AppShell() {
                   key={link.to}
                   to={link.to}
                   className={({ isActive }) =>
-                    `rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    `min-h-[36px] rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors inline-flex items-center ${
                       isActive
                         ? "bg-brand-primary text-brand-contrast"
                         : "text-ink-secondary hover:bg-surface-muted hover:text-ink-primary"

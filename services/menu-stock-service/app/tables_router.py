@@ -241,6 +241,7 @@ async def update_table(
 async def get_table_qr_token(
     table_id: UUID,
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_waiter_or_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableQrTokenResponse:
@@ -265,6 +266,7 @@ async def get_table_qr_token(
     result = _build_qr_response(table, settings)
     if hasattr(session, "commit"):
         await session.commit()
+    response.headers["Cache-Control"] = "no-store"
     return result
 
 
@@ -276,6 +278,7 @@ async def get_table_qr_token(
 async def rotate_table_qr_token(
     table_id: UUID,
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> TableQrTokenResponse:
@@ -322,4 +325,5 @@ async def rotate_table_qr_token(
     result = _build_qr_response(table, settings)
     if hasattr(session, "commit"):
         await session.commit()
+    response.headers["Cache-Control"] = "no-store"
     return result

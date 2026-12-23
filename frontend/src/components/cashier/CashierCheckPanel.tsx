@@ -72,7 +72,7 @@ export function CashierCheckPanel({
     <section
       data-testid="cashier-check-panel"
       aria-label={`Digital check for ${preview.table_name}`}
-      className="min-w-0 space-y-5 rounded-xl border border-line-subtle bg-surface-elevated p-5 shadow-sm"
+      className="min-w-0 space-y-5 rounded-xl border border-line-subtle bg-surface-elevated p-4 shadow-sm sm:p-5"
     >
       {/* Check Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-subtle pb-4">
@@ -185,7 +185,7 @@ export function CashierCheckPanel({
       </div>
 
       {/* Itemized Check Table */}
-      <div className="overflow-x-auto rounded-xl border border-line-subtle">
+      <div className="scrollbar-thin-x overflow-x-auto rounded-xl border border-line-subtle">
         <table className="w-full min-w-[320px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-line-subtle bg-surface-muted text-ink-secondary">
@@ -277,7 +277,7 @@ export function CashierCheckPanel({
           data-testid="cashier-close-bill-button"
           disabled={closeDisabled}
           onClick={onCloseBill}
-          className="rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-secondary disabled:opacity-70"
+          className="min-h-[44px] w-full rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-secondary disabled:opacity-70 sm:w-auto"
         >
           {isClosingBill
             ? "Closing Bill..."

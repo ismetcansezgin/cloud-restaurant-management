@@ -151,7 +151,7 @@ export function QrMobileMenuLayout({
   const cartSummary = computeQrCartSummary(cart, menu.currency);
 
   return (
-    <div className={`min-w-0 overflow-x-hidden space-y-4 pb-24 ${className}`}>
+    <div className={`min-w-0 overflow-x-clip space-y-4 pb-28 ${className}`}>
       {/* Restaurant & Table Header Card */}
       <section className="rounded-2xl border border-line-subtle bg-surface-elevated p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -242,7 +242,7 @@ export function QrMobileMenuLayout({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search dishes, drinks..."
-            className="min-w-[180px] flex-1 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none"
           />
           <button
             type="button"
@@ -261,7 +261,7 @@ export function QrMobileMenuLayout({
         <div
           role="tablist"
           aria-label="Menu categories"
-          className="flex gap-1.5 overflow-x-auto pb-1"
+          className="scrollbar-thin-x flex gap-1.5 overflow-x-auto pb-1"
         >
           {categories.map((category) => {
             const active = selectedCategory === category;
@@ -405,7 +405,7 @@ export function QrMobileMenuLayout({
       )}
 
       {/* Sticky Bottom Cart Summary Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line-subtle bg-surface-elevated/95 px-4 py-3 shadow-lg backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line-subtle bg-surface-elevated/95 px-4 pt-3 pb-safe shadow-lg backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -427,7 +427,7 @@ export function QrMobileMenuLayout({
           <button
             type="button"
             onClick={() => setIsDrawerOpen(true)}
-            className="shrink-0 rounded-xl bg-brand-primary px-4 py-2.5 text-xs font-bold text-brand-contrast shadow-sm hover:opacity-95 sm:text-sm"
+            className="min-h-[44px] shrink-0 rounded-xl bg-brand-primary px-4 py-2.5 text-xs font-bold text-brand-contrast shadow-sm hover:opacity-95 sm:text-sm"
           >
             View Cart
           </button>
