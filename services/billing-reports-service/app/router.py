@@ -382,10 +382,12 @@ async def preview_table_bill(
 async def close_table_bill(
     payload: CloseBillRequest,
     request: Request,
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_cashier)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> ClosedBillResponse | JSONResponse:
     """Atomically close a table's bill (Scenario 2 Main + Alt Flows A & B, FR-2, NFR-8, NFR-11)."""
+    response.headers["Cache-Control"] = "no-store"
     settings: BillingReportsServiceSettings = (
         getattr(request.app.state, "settings", None) or BillingReportsServiceSettings()
     )
@@ -399,6 +401,7 @@ async def close_table_bill(
                 RestaurantTable.tenant_id == current_user.tenant_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if table is None:
@@ -425,6 +428,7 @@ async def close_table_bill(
             )
             .order_by(Order.created_at.asc(), Order.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalars().all()
 
@@ -441,12 +445,14 @@ async def close_table_bill(
     except NoOpenOrdersError as exc:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
+            headers={"Cache-Control": "no-store"},
             content={"detail": str(exc)},
         )
     except UnreadyOrdersBlockingCloseError as exc:
         err_payload = to_unready_orders_error_response(exc.blocking_orders, detail=str(exc))
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
+            headers={"Cache-Control": "no-store"},
             content=err_payload.model_dump(mode="json"),
         )
 
