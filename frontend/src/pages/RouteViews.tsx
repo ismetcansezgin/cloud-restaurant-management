@@ -7,6 +7,12 @@ import {
   PrintableCheckModal,
 } from "@/components/cashier";
 import { KdsAudioControls, KdsTicketCard } from "@/components/kds";
+import {
+  ManagerMenuStockTab,
+  ManagerRevenueAuditTab,
+  ManagerTablesQrTab,
+  PrintableQrModal,
+} from "@/components/manager";
 import { QrMobileMenuLayout } from "@/components/qr";
 import {
   Badge,
@@ -24,6 +30,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { useCashierBilling } from "@/hooks/useCashierBilling";
 import { useKdsQueue } from "@/hooks/useKdsQueue";
+import { useManagerDashboard } from "@/hooks/useManagerDashboard";
 import { useQrOrdering } from "@/hooks/useQrOrdering";
 import { useWaiterFloorPlan } from "@/hooks/useWaiterFloorPlan";
 import { useWaiterOrderDrawer } from "@/hooks/useWaiterOrderDrawer";
@@ -39,6 +46,7 @@ import {
   filterKdsOrders,
   type KdsSourceFilter,
 } from "@/lib/kdsTicket";
+import type { ManagerTabId } from "@/lib/managerDashboard";
 import { QR_ORDER_CONFIRMED_MESSAGE } from "@/lib/qrCart";
 import { PREVIEW_TABLES } from "@/lib/tablePlan";
 import { formatTableReadyBannerText } from "@/lib/waiterOrder";
@@ -1073,18 +1081,186 @@ export function CashierView() {
 }
 
 export function ManagerView() {
+  const { user } = useAuth();
+  const realtime = useRealtime();
+  const manager = useManagerDashboard();
+
+  const syncedTimeLabel = manager.lastSyncedAt
+    ? new Date(manager.lastSyncedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
+
+  const activeError =
+    manager.activeTab === "menu"
+      ? manager.menuError
+      : manager.activeTab === "tables"
+        ? manager.tablesError
+        : manager.reportError || manager.auditError;
+
+  const tabs: { id: ManagerTabId; label: string }[] = [
+    { id: "menu", label: "Menu & Stock" },
+    { id: "tables", label: "Tables & QR Codes" },
+    { id: "reports", label: "Revenue & Audit" },
+  ];
+
   return (
     <PortalShellCard
       title="Restaurant Manager Portal"
       route="/manager"
       roles="manager"
       requirements="US-5, FR-7, FR-9, NFR-11"
-      description="Menu & stock management, rotatable table QR codes, revenue reports, and audit logs."
+      description="Menu & live stock management, printable/rotatable table QR codes, date-range revenue reports, and compliance audit logs."
     >
-      <EmptyState
-        title="Manager modules scheduled for Phase 3"
-        description="Ready for Menu/Stock CRUD, printable table QR codes, and Revenue & Audit Log views."
-      />
+      <div className="space-y-5">
+        {/* Sync Toolbar */}
+        <div
+          data-testid="manager-sync-toolbar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-subtle bg-surface-muted/60 px-4 py-3 text-xs print:hidden"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
+            <Badge
+              variant={manager.mode === "live" ? "info" : "warning"}
+              size="sm"
+              dot
+            >
+              {manager.mode === "live" ? "Live API + WS" : "Offline Preview"}
+            </Badge>
+            <Badge
+              variant={realtime.isConnected ? "success" : "neutral"}
+              size="sm"
+            >
+              WS: {realtime.status}
+            </Badge>
+            {syncedTimeLabel && <span>Synced: {syncedTimeLabel}</span>}
+            {manager.lastStockEventAt && (
+              <Badge variant="success" size="sm" dot>
+                Live Stock Synced
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {manager.mode === "live" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void manager.refreshActiveTab()}
+                  className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                >
+                  Refresh Tab
+                </button>
+                {activeError && (
+                  <button
+                    type="button"
+                    onClick={manager.enterPreviewMode}
+                    className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+                  >
+                    Load Offline Preview
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={manager.exitPreviewMode}
+                className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-semibold text-brand-contrast hover:opacity-95"
+              >
+                Back to Live API
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 3-Tab Navigation */}
+        <div
+          role="tablist"
+          aria-label="Manager dashboard sections"
+          data-testid="manager-tabs"
+          className="flex flex-wrap gap-1.5 rounded-xl border border-line-subtle bg-surface-muted/50 p-1.5 print:hidden"
+        >
+          {tabs.map((tab) => {
+            const active = manager.activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                data-tab={tab.id}
+                aria-selected={active}
+                onClick={() => manager.setActiveTab(tab.id)}
+                className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors sm:text-sm ${
+                  active
+                    ? "bg-brand-primary text-brand-contrast shadow-sm"
+                    : "text-ink-secondary hover:bg-surface-elevated hover:text-ink-primary"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Tab Content */}
+        <div className="print:hidden">
+          {manager.activeTab === "menu" ? (
+            <ManagerMenuStockTab
+              items={manager.menuItems}
+              isLoading={manager.isMenuLoading}
+              error={manager.menuError}
+              updatingIds={manager.updatingMenuIds}
+              onRetry={() => void manager.refreshMenu()}
+              onCreateItem={manager.createMenuItem}
+              onUpdateItem={manager.updateMenuItem}
+              onToggleAvailability={manager.toggleMenuAvailability}
+              onUpdateStock={manager.updateMenuStock}
+            />
+          ) : manager.activeTab === "tables" ? (
+            <ManagerTablesQrTab
+              tables={manager.tables}
+              isLoading={manager.isTablesLoading}
+              error={manager.tablesError}
+              isQrLoading={manager.isQrLoading}
+              onRetry={() => void manager.refreshTables()}
+              onCreateTable={manager.createTable}
+              onUpdateTable={manager.updateTable}
+              onOpenQr={manager.openTableQr}
+            />
+          ) : (
+            <ManagerRevenueAuditTab
+              reportFrom={manager.reportFrom}
+              reportTo={manager.reportTo}
+              dateRangeError={manager.dateRangeError}
+              revenueReport={manager.revenueReport}
+              isReportLoading={manager.isReportLoading}
+              reportError={manager.reportError}
+              auditActionFilter={manager.auditActionFilter}
+              auditLogs={manager.auditLogs}
+              auditTotal={manager.auditTotal}
+              isAuditLoading={manager.isAuditLoading}
+              isExportingCsv={manager.isExportingCsv}
+              auditError={manager.auditError}
+              onFromChange={manager.setReportFrom}
+              onToChange={manager.setReportTo}
+              onActionFilterChange={manager.setAuditActionFilter}
+              onApplyDatePreset={manager.applyDatePreset}
+              onApplyFilters={manager.refreshReportsAndAudit}
+              onExportCsv={manager.exportAuditCsv}
+            />
+          )}
+        </div>
+
+        {/* Printable / Downloadable Table QR Modal */}
+        <PrintableQrModal
+          qrToken={manager.activeQrToken}
+          restaurantName={user?.tenant_name ?? "Cloud Restaurant"}
+          isRotating={manager.isQrRotating}
+          onClose={manager.closeQrModal}
+          onRotate={manager.rotateActiveTableQr}
+        />
+      </div>
     </PortalShellCard>
   );
 }

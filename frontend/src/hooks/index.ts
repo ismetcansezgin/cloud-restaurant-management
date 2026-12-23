@@ -32,3 +32,8 @@ export {
   type CashierPortalMode,
   type UseCashierBillingResult,
 } from "./useCashierBilling";
+export {
+  useManagerDashboard,
+  type ManagerDashboardMode,
+  type UseManagerDashboardResult,
+} from "./useManagerDashboard";
