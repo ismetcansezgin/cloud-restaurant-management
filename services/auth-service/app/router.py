@@ -9,12 +9,14 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.audit import AuditAction, log_unknown_tenant_login_failed, write_audit_log
 from shared.auth import CurrentUser, get_current_user, require_manager
 from shared.db import get_db_session, get_tenant_db_session, set_tenant_context
 from shared.models import Tenant, User, UserRole
+from shared.qr_protection import extract_client_ip
 from shared.redis_client import is_jti_revoked, revoke_jti
 from shared.security import (
     TokenError,
@@ -103,7 +105,7 @@ async def login(
         getattr(request.app.state, "settings", None) or AuthServiceSettings()
     )
     redis_client = getattr(request.app.state, "redis", None)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request)
     rate_key = _login_rate_limit_key(client_ip, body.tenant_slug, body.email)
 
     if await _is_login_rate_limited(
@@ -126,7 +128,7 @@ async def login(
         log_unknown_tenant_login_failed(
             tenant_slug=body.tenant_slug,
             email=body.email,
-            client_ip=request.client.host if request.client else None,
+            client_ip=client_ip,
         )
         await _record_failed_login(
             redis_client,
@@ -311,6 +313,7 @@ async def refresh_tokens(
 
 @router.get("/me", response_model=AuthUserOut, status_code=status.HTTP_200_OK)
 async def get_me(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> AuthUserOut:
@@ -336,6 +339,7 @@ async def get_me(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    response.headers["Cache-Control"] = "no-store"
     return AuthUserOut(
         id=user.id,
         tenant_id=tenant.id,
@@ -389,6 +393,7 @@ async def logout(
 
 @router.get("/users", response_model=StaffUserListResponse, status_code=status.HTTP_200_OK)
 async def list_staff_users(
+    response: Response,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> StaffUserListResponse:
@@ -401,6 +406,7 @@ async def list_staff_users(
         )
     ).scalars().all()
 
+    response.headers["Cache-Control"] = "no-store"
     return StaffUserListResponse(
         items=[
             StaffUserOut(
@@ -449,7 +455,13 @@ async def create_staff_user(
         updated_at=now,
     )
     session.add(user)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A staff user with this email already exists.",
+        ) from exc
 
     await write_audit_log(
         session,

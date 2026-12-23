@@ -47,7 +47,7 @@ def _parse_date_bound(raw: str, *, end_of_day: bool) -> tuple[datetime, bool]:
     value = raw.strip()
     if not value:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "Invalid 'from'/'to' date or timestamp. "
                 "Expected ISO 8601 format (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)."
@@ -65,7 +65,7 @@ def _parse_date_bound(raw: str, *, end_of_day: bool) -> tuple[datetime, bool]:
         parsed_dt = datetime.fromisoformat(value)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "Invalid 'from'/'to' date or timestamp. "
                 "Expected ISO 8601 format (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)."
@@ -175,7 +175,7 @@ async def list_audit_logs(
             not to_exclusive and from_bound > to_bound
         ):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="'from' must not be later than 'to'.",
             )
 
