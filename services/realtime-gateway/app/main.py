@@ -1,4 +1,4 @@
-"""FastAPI WebSocket gateway entrypoint, health/readiness probes, and /ws handler."""
+"""FastAPI WebSocket gateway entrypoint, hardened probes, and /ws handler."""
 
 from __future__ import annotations
 
@@ -7,12 +7,13 @@ import json
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from shared.audit import configure_json_logging
 from shared.cors import configure_cors
-from shared.redis_client import close_redis, create_redis_client, ping_redis
+from shared.probes import NO_STORE_HEADERS, evaluate_readiness, healthz_response
+from shared.redis_client import close_redis, create_redis_client
 
 from .auth import (
     CANONICAL_EVENT_CHANNELS,
@@ -62,6 +63,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        application.state.is_shutting_down = False
         owns_redis = redis_client is None
         application.state.redis = (
             redis_client if redis_client is not None else create_redis_client(cfg.redis_url)
@@ -75,10 +77,20 @@ def create_app(
         )
         application.state.hub = hub
         await hub.start()
-        logger.info("service_started", extra={"fields": {"port": cfg.realtime_gateway_port}})
+        logger.info(
+            "service_started",
+            extra={
+                "fields": {
+                    "port": cfg.realtime_gateway_port,
+                    "app_env": cfg.app_env,
+                    "log_level": cfg.log_level,
+                }
+            },
+        )
         try:
             yield
         finally:
+            application.state.is_shutting_down = True
             await hub.stop()
             if owns_redis and application.state.redis is not None:
                 await close_redis(application.state.redis)
@@ -87,30 +99,56 @@ def create_app(
     application = FastAPI(
         title="Restaurant SaaS — Realtime WebSocket Gateway",
         version="0.1.0",
+        debug=False,
+        docs_url=None if cfg.is_strict_env else "/docs",
+        redoc_url=None if cfg.is_strict_env else "/redoc",
+        openapi_url=None if cfg.is_strict_env else "/openapi.json",
         lifespan=lifespan,
     )
     application.state.settings = cfg
-    if redis_client is not None:
-        application.state.redis = redis_client
+    application.state.is_shutting_down = False
+    application.state.redis = redis_client
+    application.state.hub = None
 
     configure_cors(application, cfg)
 
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.error(
+            "unhandled_exception",
+            extra={
+                "fields": {
+                    "path": request.url.path,
+                    "method": request.method,
+                    "error_type": type(exc).__name__,
+                }
+            },
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error."},
+            headers=NO_STORE_HEADERS,
+        )
+
     @application.get("/ws/healthz")
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok", "service": SERVICE_NAME}
+    @application.get("/healthz", include_in_schema=False)
+    async def healthz() -> JSONResponse:
+        return healthz_response(SERVICE_NAME)
 
     @application.get("/ws/readyz")
+    @application.get("/readyz", include_in_schema=False)
     async def readyz() -> JSONResponse:
-        redis_ok = await ping_redis(application.state.redis)
-        checks = {"redis": redis_ok}
-        if redis_ok:
-            return JSONResponse(
-                status_code=200,
-                content={"status": "ok", "service": SERVICE_NAME, "checks": checks},
-            )
-        return JSONResponse(
-            status_code=503,
-            content={"status": "not_ready", "service": SERVICE_NAME, "checks": checks},
+        hub = getattr(application.state, "hub", None)
+        redis_conn = getattr(application.state, "redis", None)
+        requires_listener = callable(getattr(redis_conn, "pubsub", None))
+        hub_ok = True if (hub is None or not requires_listener) else bool(hub.is_listener_running)
+        return await evaluate_readiness(
+            service_name=SERVICE_NAME,
+            include_postgres=False,
+            redis_client=redis_conn,
+            timeout_seconds=cfg.readiness_probe_timeout_seconds,
+            is_shutting_down=bool(getattr(application.state, "is_shutting_down", False)),
+            extra_ready=hub_ok,
         )
 
     @application.websocket("/ws")

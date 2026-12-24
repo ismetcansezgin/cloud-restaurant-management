@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import signal
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -149,12 +150,35 @@ class StockWorker:
         self._logger = logger or configure_json_logging(SERVICE_NAME)
 
     def touch_heartbeat(self) -> None:
-        """Update heartbeat file timestamp for container health checks."""
+        """Atomically write a JSON heartbeat file for Kubernetes liveness/readiness probes."""
+        if self._heartbeat_path is None:
+            return
+        payload = json.dumps(
+            {
+                "service": SERVICE_NAME,
+                "status": "ok",
+                "pid": os.getpid(),
+                "timestamp": _utc_now_z(),
+            },
+            separators=(",", ":"),
+        )
+        tmp_path = self._heartbeat_path.parent / f"{self._heartbeat_path.name}.tmp.{os.getpid()}"
+        try:
+            self._heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(payload, encoding="utf-8")
+            os.replace(tmp_path, self._heartbeat_path)
+        except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def clear_heartbeat(self) -> None:
+        """Remove the heartbeat file on graceful shutdown so probes detect drain immediately."""
         if self._heartbeat_path is None:
             return
         try:
-            self._heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
-            self._heartbeat_path.write_text(_utc_now_z(), encoding="utf-8")
+            self._heartbeat_path.unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -357,7 +381,7 @@ async def run_worker_forever(settings: StockWorkerSettings | None = None) -> Non
     cfg = settings or StockWorkerSettings()
     logger = configure_json_logging(SERVICE_NAME, cfg.log_level)
 
-    engine: AsyncEngine = create_db_engine(cfg.database_url)
+    engine: AsyncEngine = create_db_engine(cfg.database_url, echo=False)
     session_factory = create_session_factory(engine)
     redis_client = create_redis_client(cfg.redis_url)
 
@@ -378,10 +402,21 @@ async def run_worker_forever(settings: StockWorkerSettings | None = None) -> Non
         logger=logger,
     )
 
-    logger.info("service_started", extra={"fields": {"queue": STOCK_DEDUCTION_QUEUE}})
+    logger.info(
+        "service_started",
+        extra={
+            "fields": {
+                "queue": STOCK_DEDUCTION_QUEUE,
+                "app_env": cfg.app_env,
+                "heartbeat_path": cfg.worker_heartbeat_path,
+                "block_seconds": cfg.effective_block_seconds,
+            }
+        },
+    )
     try:
         await worker.run(stop_event)
     finally:
+        worker.clear_heartbeat()
         await close_redis(redis_client)
         await engine.dispose()
         logger.info("service_stopped")

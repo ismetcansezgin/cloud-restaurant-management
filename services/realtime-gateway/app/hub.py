@@ -153,6 +153,15 @@ class TenantRoomHub:
         self._get_message_fn: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
 
     @property
+    def is_listener_running(self) -> bool:
+        """Return True while the background Redis Pub/Sub listener task is active."""
+        return (
+            self._listener_task is not None
+            and not self._listener_task.done()
+            and not self._stop_event.is_set()
+        )
+
+    @property
     def active_connection_count(self) -> int:
         """Return the number of unique active WebSocket connections across all rooms."""
         unique: set[ClientConnection] = set()

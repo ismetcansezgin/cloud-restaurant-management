@@ -33,15 +33,20 @@ async def evaluate_readiness(
     redis_client: Any = None,
     timeout_seconds: float = 3.0,
     is_shutting_down: bool = False,
+    include_postgres: bool = True,
+    extra_ready: bool = True,
 ) -> JSONResponse:
     """Run bounded PostgreSQL and Redis readiness checks concurrently for Kubernetes probes."""
     if is_shutting_down:
+        down_checks: dict[str, bool] = (
+            {"postgres": False, "redis": False} if include_postgres else {"redis": False}
+        )
         return JSONResponse(
             status_code=503,
             content={
                 "status": "shutting_down",
                 "service": service_name,
-                "checks": {"postgres": False, "redis": False},
+                "checks": down_checks,
             },
             headers=NO_STORE_HEADERS,
         )
@@ -64,9 +69,16 @@ async def evaluate_readiness(
     async def _check_redis() -> bool:
         return await ping_redis(redis_client, timeout_seconds=timeout_seconds)
 
-    pg_ok, redis_ok = await asyncio.gather(_check_postgres(), _check_redis())
-    checks = {"postgres": pg_ok, "redis": redis_ok}
-    if pg_ok and redis_ok:
+    if include_postgres:
+        pg_ok, redis_ok = await asyncio.gather(_check_postgres(), _check_redis())
+        checks = {"postgres": pg_ok, "redis": redis_ok}
+        is_ready = pg_ok and redis_ok and bool(extra_ready)
+    else:
+        redis_ok = await _check_redis()
+        checks = {"redis": redis_ok}
+        is_ready = redis_ok and bool(extra_ready)
+
+    if is_ready:
         return JSONResponse(
             status_code=200,
             content={"status": "ok", "service": service_name, "checks": checks},
