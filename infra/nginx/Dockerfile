@@ -24,12 +24,39 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
 RUN npm run build
 
 # =============================================================================
-# Stage 2: Nginx 1.27 TLS 1.3 Gateway + Static SPA / Vite Dev Proxy Switcher
+# Stage 2: Standalone Non-Root Production Frontend SPA Nginx Image (Day 22 / K8s)
+# Build for Kubernetes Deployment:
+#   docker build -f infra/nginx/Dockerfile --target frontend-production -t restaurant-frontend:prod .
 # =============================================================================
-FROM nginx:1.27-alpine
+FROM nginx:1.27-alpine AS frontend-production
+
+RUN apk add --no-cache curl \
+    && rm -f /etc/nginx/conf.d/default.conf /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh \
+    && mkdir -p /etc/nginx/frontend-modes /usr/share/nginx/html /var/cache/nginx /var/log/nginx /tmp/nginx
+
+COPY --from=frontend-builder /app/frontend/dist/ /usr/share/nginx/html/
+COPY infra/nginx/frontend-prod.conf /etc/nginx/nginx.conf
+COPY infra/nginx/frontend-modes/frontend-static.conf /etc/nginx/frontend-modes/frontend-static.conf
+
+RUN chown -R nginx:nginx /etc/nginx/frontend-modes /usr/share/nginx/html \
+                         /var/cache/nginx /var/log/nginx /tmp/nginx
+
+USER nginx
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+
+# =============================================================================
+# Stage 3 (Default): Non-Root Nginx 1.27 TLS 1.3 Gateway + Static SPA / Vite Proxy
+# =============================================================================
+FROM nginx:1.27-alpine AS gateway
 
 RUN apk add --no-cache openssl curl \
-    && mkdir -p /etc/nginx/certs /etc/nginx/frontend-modes /etc/nginx/conf.d /usr/share/nginx/html
+    && rm -f /etc/nginx/conf.d/default.conf /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh \
+    && mkdir -p /etc/nginx/certs /etc/nginx/frontend-modes /etc/nginx/conf.d \
+                /usr/share/nginx/html /var/cache/nginx /var/log/nginx /tmp/nginx
 
 COPY --from=frontend-builder /app/frontend/dist/ /usr/share/nginx/html/
 COPY infra/nginx/10-generate-self-signed-cert.sh /docker-entrypoint.d/10-generate-self-signed-cert.sh
@@ -39,9 +66,16 @@ COPY infra/nginx/frontend-modes/frontend-vite.conf.template /etc/nginx/frontend-
 
 RUN chmod +x /docker-entrypoint.d/10-generate-self-signed-cert.sh \
              /docker-entrypoint.d/15-configure-frontend-mode.sh \
-    && cp /etc/nginx/frontend-modes/frontend-static.conf /etc/nginx/conf.d/frontend-active.conf
+    && cp /etc/nginx/frontend-modes/frontend-static.conf /etc/nginx/conf.d/frontend-active.conf \
+    && chown -R nginx:nginx /etc/nginx/certs /etc/nginx/frontend-modes /etc/nginx/conf.d \
+                            /usr/share/nginx/html /var/cache/nginx /var/log/nginx /tmp/nginx
 
 ENV NGINX_FRONTEND_MODE=static \
     NGINX_FRONTEND_UPSTREAM=http://frontend:5173
 
-EXPOSE 80 443
+USER nginx
+
+EXPOSE 8080 8443
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1

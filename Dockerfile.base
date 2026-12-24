@@ -1,5 +1,5 @@
 # =============================================================================
-# Shared Python 3.12 Base Image for Backend Microservices (Day 03)
+# Shared Python 3.12 Slim Multi-Stage Base Image (Day 22 Hardening — NFR-3/13)
 #
 # Build locally:
 #   docker build -f Dockerfile.base -t restaurant-saas-base:dev .
@@ -8,14 +8,34 @@
 #          billing-reports-service, realtime-gateway, stock-worker
 # =============================================================================
 
-FROM python:3.12-slim
+# Stage 1: Build isolated virtual environment with production Python wheels
+FROM python:3.12-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+COPY requirements.txt /build/requirements.txt
+RUN pip install --no-cache-dir -r /build/requirements.txt \
+    && find /opt/venv -type d -name "__pycache__" -prune -exec rm -rf {} + \
+    && find /opt/venv -type f -name "*.py[co]" -delete
+
+# Stage 2: Minimal non-root runtime image (no pip cache or build artifacts)
+FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app/services \
-    APP_ENV=development \
+    APP_ENV=production \
     SERVICE_MODE=http \
     SERVICE_HOST=0.0.0.0 \
     SERVICE_PORT=8000 \
@@ -25,17 +45,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && addgroup --system --gid 10001 appgroup \
-    && adduser --system --uid 10001 --ingroup appgroup --no-create-home appuser
+    && adduser --system --uid 10001 --ingroup appgroup --no-create-home --shell /usr/sbin/nologin appuser \
+    && mkdir -p /app/services \
+    && chown -R appuser:appgroup /app
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
-
-COPY infra/docker/run-service.sh /usr/local/bin/run-service.sh
-RUN chmod +x /usr/local/bin/run-service.sh \
-    && mkdir -p /app/services \
-    && chown -R appuser:appgroup /app
+COPY --from=builder --chown=appuser:appgroup /opt/venv /opt/venv
+COPY --chmod=755 infra/docker/run-service.sh /usr/local/bin/run-service.sh
 
 USER appuser
 

@@ -1,26 +1,34 @@
 # =============================================================================
-# Background Worker Dockerfile (Day 10 — stock-worker)
+# Background Worker Slim Multi-Stage Dockerfile (Day 22 Hardening — stock-worker)
 # Build from repository root:
 #   docker build -f infra/docker/Dockerfile.worker -t restaurant-stock-worker:dev .
 # =============================================================================
 
 ARG BASE_IMAGE=restaurant-saas-base:dev
-FROM ${BASE_IMAGE}
 
+# Stage 1: Stage clean worker sources & healthcheck probe without root chown bloat
+FROM python:3.12-slim AS source
+ARG SERVICE_DIR=stock-worker
+COPY infra/docker/run-service.sh /usr/local/bin/run-service.sh
+COPY infra/docker/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
+COPY services/shared /app/services/shared
+COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
+RUN chmod 755 /usr/local/bin/run-service.sh /usr/local/bin/worker_healthcheck.py \
+    && find /app/services -type d -name "__pycache__" -prune -exec rm -rf {} + \
+    && find /app/services -type f -name "*.py[co]" -delete
+
+# Stage 2: Slim non-root production runtime image (UID 10001)
+FROM ${BASE_IMAGE} AS runtime
 ARG SERVICE_DIR=stock-worker
 ENV SERVICE_MODE="worker" \
     WORKER_MODULE="worker" \
     PYTHONPATH="/app/services:/app/services/${SERVICE_DIR}"
 
-USER root
-COPY infra/docker/run-service.sh /usr/local/bin/run-service.sh
-COPY infra/docker/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
-COPY services/shared /app/services/shared
-COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
-RUN chmod +x /usr/local/bin/run-service.sh /usr/local/bin/worker_healthcheck.py \
-    && chown -R appuser:appgroup /app/services
-USER appuser
+COPY --from=source --chmod=755 /usr/local/bin/run-service.sh /usr/local/bin/run-service.sh
+COPY --from=source --chmod=755 /usr/local/bin/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
+COPY --from=source --chown=appuser:appgroup /app/services /app/services
 
+USER appuser
 WORKDIR /app/services/${SERVICE_DIR}
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \

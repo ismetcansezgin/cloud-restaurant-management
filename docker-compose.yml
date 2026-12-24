@@ -45,6 +45,8 @@ x-backend-service: &backend-service
       condition: service_healthy
     redis:
       condition: service_healthy
+  security_opt:
+    - no-new-privileges:true
   networks:
     - restaurant_net
   restart: unless-stopped
@@ -124,9 +126,11 @@ services:
       EXTRA_CERT_SAN: ${EXTRA_CERT_SAN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${NGINX_HTTP_PORT:-80}:80"
-      - "${NGINX_HTTPS_PORT:-443}:443"
+      - "${NGINX_HTTP_PORT:-80}:8080"
+      - "${NGINX_HTTPS_PORT:-443}:8443"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/nginx/frontend-modes:/etc/nginx/frontend-modes:ro
@@ -137,7 +141,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthz > /dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz > /dev/null"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -261,6 +265,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8005/ws/healthz > /dev/null"]
       interval: 10s
@@ -314,8 +320,8 @@ services:
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://localhost/api/v1}
       VITE_WS_URL: ${VITE_WS_URL:-wss://localhost/ws}
-      VITE_PROXY_TARGET: https://nginx
-      VITE_WS_PROXY_TARGET: wss://nginx
+      VITE_PROXY_TARGET: https://nginx:8443
+      VITE_WS_PROXY_TARGET: wss://nginx:8443
       VITE_ENABLE_WS_DEBUG: ${VITE_ENABLE_WS_DEBUG:-true}
     volumes:
       - ./frontend:/app
