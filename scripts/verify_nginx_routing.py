@@ -22,6 +22,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -51,6 +52,30 @@ EXPECTED_READY_ROUTES: list[tuple[str, str]] = [
     ("/api/v1/bills/readyz", "billing-reports-service"),
     ("/ws/readyz", "realtime-gateway"),
 ]
+
+EXPECTED_SPA_ROUTES: tuple[str, ...] = (
+    "/",
+    "/login",
+    "/waiter",
+    "/kds",
+    "/qr/demo-token",
+    "/cashier",
+    "/manager",
+)
+
+_ASSET_PATH_RE = re.compile(r"""(?:src|href)=["'](/assets/[^"']+)["']""")
+
+
+def extract_spa_asset_paths(html: str) -> list[str]:
+    """Extract unique Vite `/assets/*` bundle paths referenced by `index.html`."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for match in _ASSET_PATH_RE.finditer(html):
+        asset_path = match.group(1)
+        if asset_path not in seen:
+            seen.add(asset_path)
+            ordered.append(asset_path)
+    return ordered
 
 
 def _tls13_context() -> ssl.SSLContext:
@@ -300,13 +325,86 @@ def check_wss_upgrade_and_frames() -> None:
             tls_sock.sendall(encode_client_ws_frame(struct.pack("!H", 1000), opcode=0x8))
 
 
+def check_frontend_spa_and_single_origin() -> None:
+    ctx = _tls13_context()
+    root_html = ""
+    for route in EXPECTED_SPA_ROUTES:
+        conn = http.client.HTTPSConnection(HOST, HTTPS_PORT, context=ctx, timeout=5)
+        conn.request("GET", route, headers={"Accept": "text/html"})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        tls_ver = conn.sock.version() if conn.sock else "unknown"
+        content_type = resp.getheader("Content-Type", "")
+        cache_control = resp.getheader("Cache-Control", "")
+        hsts = resp.getheader("Strict-Transport-Security", "")
+        nosniff = resp.getheader("X-Content-Type-Options", "")
+        conn.close()
+
+        assert resp.status == 200, f"SPA {route}: expected 200, got {resp.status}"
+        assert tls_ver == "TLSv1.3", f"SPA {route}: expected TLSv1.3, got {tls_ver}"
+        assert "text/html" in content_type.lower(), (
+            f"SPA {route}: expected text/html, got {content_type!r}"
+        )
+        assert '<div id="root"></div>' in body, f"SPA {route}: missing React root container"
+        assert "no-cache" in cache_control.lower(), (
+            f"SPA {route}: expected no-cache Cache-Control, got {cache_control!r}"
+        )
+        assert "max-age=31536000" in hsts, f"SPA {route}: missing HSTS header ({hsts!r})"
+        assert nosniff.lower() == "nosniff", (
+            f"SPA {route}: missing X-Content-Type-Options: nosniff ({nosniff!r})"
+        )
+        if route == "/":
+            root_html = body
+        print(f"[PASS] {tls_ver} [spa] GET {route} -> 200 HTML")
+
+    asset_paths = extract_spa_asset_paths(root_html)
+    assert asset_paths, "Expected at least one /assets/* bundle reference in served index.html"
+    for asset_path in asset_paths:
+        conn = http.client.HTTPSConnection(HOST, HTTPS_PORT, context=ctx, timeout=5)
+        conn.request("GET", asset_path)
+        resp = conn.getresponse()
+        payload = resp.read()
+        cache_control = resp.getheader("Cache-Control", "")
+        nosniff = resp.getheader("X-Content-Type-Options", "")
+        conn.close()
+        assert resp.status == 200 and len(payload) > 0, (
+            f"Asset {asset_path}: expected non-empty 200, got {resp.status}"
+        )
+        assert "immutable" in cache_control.lower(), (
+            f"Asset {asset_path}: expected immutable cache header, got {cache_control!r}"
+        )
+        assert nosniff.lower() == "nosniff", (
+            f"Asset {asset_path}: missing X-Content-Type-Options: nosniff"
+        )
+        print(f"[PASS] TLSv1.3 [asset] GET {asset_path} ({len(payload)} bytes, immutable)")
+
+    # Unmatched /api/* path must return JSON 404, never SPA index.html
+    conn = http.client.HTTPSConnection(HOST, HTTPS_PORT, context=ctx, timeout=5)
+    conn.request("GET", "/api/v1/unmatched-route-probe")
+    resp = conn.getresponse()
+    body = resp.read().decode("utf-8", errors="replace")
+    content_type = resp.getheader("Content-Type", "")
+    conn.close()
+    assert resp.status == 404, f"Expected 404 for unknown API route, got {resp.status}"
+    assert "application/json" in content_type.lower(), (
+        f"Expected JSON 404 for unknown API route, got {content_type!r}"
+    )
+    data = json.loads(body)
+    assert data.get("gateway") == "nginx", f"Unexpected API 404 body: {data!r}"
+    print("[PASS] TLSv1.3 [api-guard] GET /api/v1/unmatched-route-probe -> 404 JSON")
+
+
 def main() -> int:
     check_http_redirect()
     check_tls12_rejected()
     _check_json_routes(EXPECTED_HEALTH_ROUTES, label="healthz")
     _check_json_routes(EXPECTED_READY_ROUTES, label="readyz")
     check_wss_upgrade_and_frames()
-    print("\nAll Day 09 Nginx TLS 1.3 + backend /healthz, /readyz & WSS frame checks passed.")
+    check_frontend_spa_and_single_origin()
+    print(
+        "\nAll Day 14 Nginx TLS 1.3 + single-origin SPA + backend /healthz, /readyz "
+        "& WSS frame checks passed."
+    )
     return 0
 
 

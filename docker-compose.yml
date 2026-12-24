@@ -1,15 +1,24 @@
 name: cloud-restaurant-management
 
 # =============================================================================
-# Local Development & Integration Stack (Day 04 Full Backend Wiring)
+# Local Development & Integration Stack (Day 14 Single-Origin Nginx Gateway)
 #
-# Full baseline stack (single command):
+# Full stack with built static Frontend SPA on https://localhost (default):
 #   docker compose up -d --build
+#
+# Full stack with smartphone LAN QR access (https://<local-ip>/qr/:token):
+#   LAN_IP=192.168.1.42 docker compose up -d --build
+#
+# Full stack with live Vite HMR dev server proxied behind https://localhost:
+#   NGINX_FRONTEND_MODE=vite docker compose --profile frontend-dev up -d --build
+#
+# Or proxy https://localhost to a host-side `npm run dev` server:
+#   NGINX_FRONTEND_MODE=vite NGINX_FRONTEND_UPSTREAM=http://host.docker.internal:5173 docker compose up -d nginx
 #
 # Core infra only (Postgres + Redis + Nginx):
 #   docker compose up -d postgres redis nginx
 #
-# Verify Nginx TLS 1.3 + all backend /healthz & /readyz + WSS /ws:
+# Verify Nginx TLS 1.3 + SPA single-origin + all backend /healthz, /readyz & WSS /ws:
 #   python scripts/verify_nginx_routing.py
 # =============================================================================
 
@@ -17,6 +26,7 @@ x-backend-env: &backend-env
   APP_ENV: ${APP_ENV:-development}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
+  CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$}
   # Least-privilege RLS role (NOSUPERUSER NOBYPASSRLS) per docs/api-contract.md §2.1
   DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://restaurant_app:change_me_local_dev_only@postgres:5432/restaurant_saas}
   REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -35,6 +45,8 @@ x-backend-service: &backend-service
       condition: service_healthy
     redis:
       condition: service_healthy
+  security_opt:
+    - no-new-privileges:true
   networks:
     - restaurant_net
   restart: unless-stopped
@@ -100,14 +112,28 @@ services:
 
   nginx:
     build:
-      context: ./infra/nginx
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: infra/nginx/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_BUILD_API_BASE_URL:-}
+        VITE_WS_URL: ${VITE_BUILD_WS_URL:-}
+        VITE_ENABLE_WS_DEBUG: ${VITE_ENABLE_WS_DEBUG:-false}
     container_name: restaurant-nginx
+    environment:
+      NGINX_FRONTEND_MODE: ${NGINX_FRONTEND_MODE:-static}
+      NGINX_FRONTEND_UPSTREAM: ${NGINX_FRONTEND_UPSTREAM:-http://frontend:5173}
+      LAN_IP: ${LAN_IP:-}
+      EXTRA_CERT_SAN: ${EXTRA_CERT_SAN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${NGINX_HTTP_PORT:-80}:80"
-      - "${NGINX_HTTPS_PORT:-443}:443"
+      - "${NGINX_HTTP_PORT:-80}:8080"
+      - "${NGINX_HTTPS_PORT:-443}:8443"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/frontend-modes:/etc/nginx/frontend-modes:ro
       - nginx_certs:/etc/nginx/certs
     depends_on:
       postgres:
@@ -115,7 +141,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthz > /dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz > /dev/null"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -227,6 +253,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-^https://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change_me_generate_32_byte_hex_secret}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
@@ -238,6 +265,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8005/ws/healthz > /dev/null"]
       interval: 10s
@@ -277,10 +306,43 @@ services:
       retries: 5
       start_period: 10s
 
+  # ---------------------------------------------------------------------------
+  # Optional Frontend Vite Dev Server (Day 14 — HMR behind Nginx https://localhost)
+  # Start with: NGINX_FRONTEND_MODE=vite docker compose --profile frontend-dev up -d
+  # ---------------------------------------------------------------------------
+  frontend:
+    image: node:22.21.0-alpine
+    container_name: restaurant-frontend-dev
+    profiles:
+      - frontend-dev
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"]
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://localhost/api/v1}
+      VITE_WS_URL: ${VITE_WS_URL:-wss://localhost/ws}
+      VITE_PROXY_TARGET: https://nginx:8443
+      VITE_WS_PROXY_TARGET: wss://nginx:8443
+      VITE_ENABLE_WS_DEBUG: ${VITE_ENABLE_WS_DEBUG:-true}
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "127.0.0.1:${FRONTEND_DEV_PORT:-5173}:5173"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - restaurant_net
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
   nginx_certs:
+  frontend_node_modules:
 
 networks:
   restaurant_net:

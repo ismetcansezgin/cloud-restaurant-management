@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket
@@ -15,6 +16,11 @@ from fastapi import WebSocket
 from shared.redis_client import kds_channel, tables_channel
 
 from .auth import is_event_permitted
+
+
+def utc_now_z() -> str:
+    """Return current UTC timestamp formatted with trailing `Z`."""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def redis_channel_name(tenant_id: str, logical_channel: str) -> str:
@@ -36,6 +42,34 @@ def parse_redis_channel(channel_name: str) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
+def compact_ws_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Trim redundant null/blank optional fields from outbound WebSocket event payloads."""
+    if payload.get("event") != "new_order":
+        return payload
+
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list):
+        return payload
+
+    compact_items: list[Any] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            compact_items.append(item)
+            continue
+        notes = item.get("notes")
+        if "notes" in item and (notes is None or (isinstance(notes, str) and not notes.strip())):
+            compact_items.append({k: v for k, v in item.items() if k != "notes"})
+        else:
+            compact_items.append(item)
+
+    return {**payload, "items": compact_items}
+
+
+def compact_json_dumps(payload: dict[str, Any]) -> str:
+    """Serialize a WebSocket JSON frame without whitespace or ASCII escapes for Turkish UTF-8."""
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
 @dataclass(eq=False, slots=True)
 class ClientConnection:
     """Active authenticated WebSocket connection bound to a tenant and role."""
@@ -45,7 +79,35 @@ class ClientConnection:
     user_id: str
     role: str
     channels: frozenset[str]
+    jti: str = ""
+    exp: int = 0
+    client_id: str | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def send_text(
+        self,
+        text_frame: str,
+        *,
+        send_timeout: float = 5.0,
+    ) -> bool:
+        """Send a pre-serialized JSON text frame safely under a per-socket write lock."""
+        try:
+            async with self.send_lock:
+                send_text_fn = getattr(self.websocket, "send_text", None)
+                if callable(send_text_fn):
+                    await asyncio.wait_for(
+                        send_text_fn(text_frame),
+                        timeout=send_timeout,
+                    )
+                else:
+                    # Compatibility fallback for minimal test doubles implementing only send_json.
+                    await asyncio.wait_for(
+                        self.websocket.send_json(json.loads(text_frame)),
+                        timeout=send_timeout,
+                    )
+            return True
+        except Exception:
+            return False
 
     async def send_json(
         self,
@@ -53,16 +115,11 @@ class ClientConnection:
         *,
         send_timeout: float = 5.0,
     ) -> bool:
-        """Serialize and send a JSON frame safely under a per-socket write lock."""
-        try:
-            async with self.send_lock:
-                await asyncio.wait_for(
-                    self.websocket.send_json(payload),
-                    timeout=send_timeout,
-                )
-            return True
-        except Exception:
-            return False
+        """Serialize compactly and send a JSON frame safely under a per-socket write lock."""
+        return await self.send_text(
+            compact_json_dumps(payload),
+            send_timeout=send_timeout,
+        )
 
 
 class TenantRoomHub:
@@ -85,13 +142,24 @@ class TenantRoomHub:
 
         self._rooms: dict[tuple[str, str], set[ClientConnection]] = {}
         self._subscribed_channels: set[str] = set()
+        self._unsubscribing_channels: set[str] = set()
         self._sync_waiters: list[asyncio.Event] = []
+        self._needs_recovery_notice = False
 
         self._wakeup = asyncio.Event()
         self._stop_event = asyncio.Event()
         self._listener_task: asyncio.Task[None] | None = None
         self._pubsub: Any | None = None
         self._get_message_fn: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
+
+    @property
+    def is_listener_running(self) -> bool:
+        """Return True while the background Redis Pub/Sub listener task is active."""
+        return (
+            self._listener_task is not None
+            and not self._listener_task.done()
+            and not self._stop_event.is_set()
+        )
 
     @property
     def active_connection_count(self) -> int:
@@ -164,15 +232,57 @@ class TenantRoomHub:
 
     async def register(self, conn: ClientConnection) -> None:
         """Register `conn` in its authorized rooms and wait for Redis channel subscription."""
+        superseded: list[ClientConnection] = []
+        if conn.client_id:
+            seen_existing: set[ClientConnection] = set()
+            for room in self._rooms.values():
+                for existing in room:
+                    if (
+                        existing is not conn
+                        and existing not in seen_existing
+                        and existing.tenant_id == conn.tenant_id
+                        and existing.user_id == conn.user_id
+                        and existing.client_id == conn.client_id
+                    ):
+                        seen_existing.add(existing)
+                        superseded.append(existing)
+
+        dropped_channels = False
+        for old_conn in superseded:
+            for old_channel in old_conn.channels:
+                room_key = (old_conn.tenant_id, old_channel)
+                room = self._rooms.get(room_key)
+                if room is not None:
+                    room.discard(old_conn)
+                    if not room:
+                        del self._rooms[room_key]
+                        if old_channel not in conn.channels:
+                            dropped_channels = True
+
         needs_subscribe = False
         for channel in conn.channels:
             room_key = (conn.tenant_id, channel)
             room = self._rooms.setdefault(room_key, set())
             room.add(conn)
-            if redis_channel_name(conn.tenant_id, channel) not in self._subscribed_channels:
+            redis_ch = redis_channel_name(conn.tenant_id, channel)
+            if (
+                redis_ch not in self._subscribed_channels
+                or redis_ch in self._unsubscribing_channels
+            ):
                 needs_subscribe = True
 
-        if not self._listener_running() or not needs_subscribe:
+        for old_conn in superseded:
+            try:
+                await old_conn.websocket.close(code=1000, reason="Superseded by reconnect")
+            except Exception:
+                pass
+
+        if not self._listener_running():
+            return
+
+        if not needs_subscribe:
+            if dropped_channels:
+                self._wakeup.set()
             return
 
         ready_event = asyncio.Event()
@@ -225,10 +335,35 @@ class TenantRoomHub:
         if not targets:
             return 0
 
+        serialized = compact_json_dumps(compact_ws_payload(payload))
         results = await asyncio.gather(
-            *(conn.send_json(payload, send_timeout=self._send_timeout) for conn in targets),
+            *(conn.send_text(serialized, send_timeout=self._send_timeout) for conn in targets),
         )
 
+        delivered = 0
+        for conn, ok in zip(targets, results, strict=True):
+            if ok:
+                delivered += 1
+            else:
+                await self.unregister(conn)
+        return delivered
+
+    async def broadcast_control_message(self, payload: dict[str, Any]) -> int:
+        """Send a gateway control frame (e.g. `resync_required`) to all unique sockets."""
+        targets: list[ClientConnection] = []
+        seen: set[ClientConnection] = set()
+        for room in self._rooms.values():
+            for conn in room:
+                if conn not in seen:
+                    seen.add(conn)
+                    targets.append(conn)
+        if not targets:
+            return 0
+
+        serialized = compact_json_dumps(payload)
+        results = await asyncio.gather(
+            *(conn.send_text(serialized, send_timeout=self._send_timeout) for conn in targets),
+        )
         delivered = 0
         for conn, ok in zip(targets, results, strict=True):
             if ok:
@@ -292,6 +427,7 @@ class TenantRoomHub:
             except Exception:
                 pass
         self._subscribed_channels.clear()
+        self._unsubscribing_channels.clear()
 
     def _release_sync_waiters(self) -> None:
         if not self._sync_waiters:
@@ -312,8 +448,18 @@ class TenantRoomHub:
                 await pubsub.subscribe(*to_subscribe)
                 self._subscribed_channels.update(to_subscribe)
             if to_unsubscribe:
-                await pubsub.unsubscribe(*to_unsubscribe)
-                self._subscribed_channels.difference_update(to_unsubscribe)
+                self._unsubscribing_channels.update(to_unsubscribe)
+                try:
+                    await pubsub.unsubscribe(*to_unsubscribe)
+                    self._subscribed_channels.difference_update(to_unsubscribe)
+                finally:
+                    self._unsubscribing_channels.difference_update(to_unsubscribe)
+
+            # Re-check if a client rapidly reconnected while unsubscribe was awaiting.
+            newly_desired = sorted(self._desired_channels() - self._subscribed_channels)
+            if newly_desired:
+                await pubsub.subscribe(*newly_desired)
+                self._subscribed_channels.update(newly_desired)
 
         self._release_sync_waiters()
 
@@ -359,6 +505,19 @@ class TenantRoomHub:
                 if self._stop_event.is_set():
                     break
 
+                if self._needs_recovery_notice:
+                    if self._subscribed_channels and self.active_connection_count > 0:
+                        self._needs_recovery_notice = False
+                        await self.broadcast_control_message(
+                            {
+                                "type": "resync_required",
+                                "reason": "pubsub_reconnected",
+                                "timestamp": utc_now_z(),
+                            }
+                        )
+                    elif self.active_connection_count == 0:
+                        self._needs_recovery_notice = False
+
                 if not self._subscribed_channels:
                     self._wakeup.clear()
                     # Re-check state after clearing wakeup to avoid lost wakeups.
@@ -384,6 +543,8 @@ class TenantRoomHub:
                     "pubsub_listener_error",
                     extra={"fields": {"error": str(exc)}},
                 )
+                if self.active_connection_count > 0:
+                    self._needs_recovery_notice = True
                 await self._close_pubsub()
                 self._release_sync_waiters()
                 if not self._stop_event.is_set():

@@ -13,16 +13,23 @@ import {
   filterQrMenuItems,
   formatQrPrice,
   type QrCartItem,
+  type QrFriendlyError,
+  type QrTrackedOrder,
 } from "@/lib/qrCart";
 import type { QrMenuItemDto, QrMenuResponse } from "@/types/api";
 import { QrCartDrawer } from "./QrCartDrawer";
+import { QrInvalidTokenView } from "./QrInvalidTokenView";
+import { QrOrderStatusPanel } from "./QrOrderStatusPanel";
 
 export interface QrMobileMenuLayoutProps {
   menu: QrMenuResponse | null;
   cart: readonly QrCartItem[];
   isLoading?: boolean;
   error?: string | null;
+  friendlyError?: QrFriendlyError | null;
   onRetry?: () => void;
+  onRefreshMenu?: () => void;
+  isRefreshingMenu?: boolean;
   onAddItem: (item: QrMenuItemDto) => void;
   onUpdateQuantity: (menuItemId: string, nextQuantity: number) => void;
   onUpdateNotes: (menuItemId: string, notes: string) => void;
@@ -33,6 +40,11 @@ export interface QrMobileMenuLayoutProps {
   submitError?: string | null;
   confirmationMessage?: string | null;
   onDismissConfirmation?: () => void;
+  trackedOrders?: readonly QrTrackedOrder[];
+  isPollingStatus?: boolean;
+  isRefreshingStatus?: boolean;
+  onRefreshOrderStatus?: () => void;
+  isDemoMode?: boolean;
   tokenLabel?: string | null;
   className?: string;
 }
@@ -45,7 +57,10 @@ export function QrMobileMenuLayout({
   cart,
   isLoading = false,
   error = null,
+  friendlyError = null,
   onRetry,
+  onRefreshMenu,
+  isRefreshingMenu = false,
   onAddItem,
   onUpdateQuantity,
   onUpdateNotes,
@@ -56,6 +71,11 @@ export function QrMobileMenuLayout({
   submitError = null,
   confirmationMessage = null,
   onDismissConfirmation,
+  trackedOrders = [],
+  isPollingStatus = false,
+  isRefreshingStatus = false,
+  onRefreshOrderStatus,
+  isDemoMode = false,
   tokenLabel = null,
   className = "",
 }: QrMobileMenuLayoutProps) {
@@ -97,6 +117,16 @@ export function QrMobileMenuLayout({
     return <LoadingState label="Loading table menu..." className={className} />;
   }
 
+  if (friendlyError) {
+    return (
+      <QrInvalidTokenView
+        error={friendlyError}
+        onRetry={onRetry}
+        className={className}
+      />
+    );
+  }
+
   if (error) {
     return (
       <ErrorState
@@ -121,18 +151,18 @@ export function QrMobileMenuLayout({
   const cartSummary = computeQrCartSummary(cart, menu.currency);
 
   return (
-    <div className={`min-w-0 space-y-4 pb-24 ${className}`}>
+    <div className={`min-w-0 overflow-x-clip space-y-4 pb-28 ${className}`}>
       {/* Restaurant & Table Header Card */}
       <section className="rounded-2xl border border-line-subtle bg-surface-elevated p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-primary">
               Customer QR Self-Ordering
             </p>
-            <h1 className="mt-0.5 text-xl font-bold tracking-tight text-ink-primary">
+            <h1 className="mt-0.5 break-words text-xl font-bold tracking-tight text-ink-primary">
               {menu.tenant_name}
             </h1>
-            <p className="mt-0.5 text-xs text-ink-secondary">
+            <p className="mt-0.5 break-words text-xs text-ink-secondary">
               {menu.table_name} (Table #{menu.table_number}) · Currency:{" "}
               {menu.currency}
             </p>
@@ -142,10 +172,25 @@ export function QrMobileMenuLayout({
             <Badge variant="brand" size="sm">
               Zero-Login QR Menu
             </Badge>
-            {tokenLabel && (
-              <Badge variant="neutral" size="sm">
-                Token: {tokenLabel}
+            {isDemoMode && (
+              <Badge variant="warning" size="sm">
+                Demo Preview
               </Badge>
+            )}
+            {tokenLabel && (
+              <span className="max-w-[160px] truncate rounded-full border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">
+                Token: {tokenLabel}
+              </span>
+            )}
+            {onRefreshMenu && (
+              <button
+                type="button"
+                onClick={onRefreshMenu}
+                disabled={isRefreshingMenu}
+                className="rounded-lg border border-line-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-semibold text-ink-primary hover:bg-surface-base disabled:opacity-60"
+              >
+                {isRefreshingMenu ? "Refreshing..." : "Refresh Menu"}
+              </button>
             )}
           </div>
         </div>
@@ -177,6 +222,14 @@ export function QrMobileMenuLayout({
         </div>
       )}
 
+      {/* Live Customer Order Status Tracker */}
+      <QrOrderStatusPanel
+        orders={trackedOrders}
+        isPolling={isPollingStatus}
+        isRefreshing={isRefreshingStatus}
+        onRefresh={onRefreshOrderStatus}
+      />
+
       {/* Search & Category Filter Bar */}
       <section className="sticky top-[61px] z-10 space-y-2.5 rounded-2xl border border-line-subtle bg-surface-elevated/95 p-3 shadow-sm backdrop-blur">
         <div className="flex flex-wrap items-center gap-2">
@@ -189,7 +242,7 @@ export function QrMobileMenuLayout({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search dishes, drinks..."
-            className="min-w-[180px] flex-1 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-line-subtle bg-surface-base px-3 py-2 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none"
           />
           <button
             type="button"
@@ -208,7 +261,7 @@ export function QrMobileMenuLayout({
         <div
           role="tablist"
           aria-label="Menu categories"
-          className="flex gap-1.5 overflow-x-auto pb-1"
+          className="scrollbar-thin-x flex gap-1.5 overflow-x-auto pb-1"
         >
           {categories.map((category) => {
             const active = selectedCategory === category;
@@ -271,7 +324,7 @@ export function QrMobileMenuLayout({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-sm font-bold text-ink-primary sm:text-base">
+                      <h2 className="break-words text-sm font-bold text-ink-primary sm:text-base">
                         {item.name}
                       </h2>
                       <Badge variant="neutral" size="sm">
@@ -285,7 +338,7 @@ export function QrMobileMenuLayout({
                     </div>
 
                     {item.description && (
-                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                      <p className="mt-1 break-words text-xs leading-relaxed text-ink-secondary">
                         {item.description}
                       </p>
                     )}
@@ -352,7 +405,7 @@ export function QrMobileMenuLayout({
       )}
 
       {/* Sticky Bottom Cart Summary Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line-subtle bg-surface-elevated/95 px-4 py-3 shadow-lg backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line-subtle bg-surface-elevated/95 px-4 pt-3 pb-safe shadow-lg backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -374,7 +427,7 @@ export function QrMobileMenuLayout({
           <button
             type="button"
             onClick={() => setIsDrawerOpen(true)}
-            className="shrink-0 rounded-xl bg-brand-primary px-4 py-2.5 text-xs font-bold text-brand-contrast shadow-sm hover:opacity-95 sm:text-sm"
+            className="min-h-[44px] shrink-0 rounded-xl bg-brand-primary px-4 py-2.5 text-xs font-bold text-brand-contrast shadow-sm hover:opacity-95 sm:text-sm"
           >
             View Cart
           </button>

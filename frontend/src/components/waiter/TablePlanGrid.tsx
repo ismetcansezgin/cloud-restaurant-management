@@ -21,11 +21,13 @@ import type { TableStatus } from "@/types/api";
 export interface TablePlanGridProps {
   tables: readonly TablePlanItem[];
   selectedTableId?: string | null;
+  updatingTableId?: string | null;
   isLoading?: boolean;
   error?: string | null;
   onRetry?: () => void;
   onSelectTable?: (table: TablePlanItem) => void;
   onQuickStatusChange?: (table: TablePlanItem, nextStatus: TableStatus) => void;
+  onTakeOrder?: (table: TablePlanItem) => void;
   statusFilter?: TableStatusFilter;
   onStatusFilterChange?: (filter: TableStatusFilter) => void;
   searchQuery?: string;
@@ -43,11 +45,13 @@ export interface TablePlanGridProps {
 export function TablePlanGrid({
   tables,
   selectedTableId = null,
+  updatingTableId = null,
   isLoading = false,
   error = null,
   onRetry,
   onSelectTable,
   onQuickStatusChange,
+  onTakeOrder,
   statusFilter: controlledStatusFilter,
   onStatusFilterChange,
   searchQuery: controlledSearchQuery,
@@ -148,7 +152,7 @@ export function TablePlanGrid({
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <label htmlFor="table-plan-search" className="sr-only">
               Search tables
             </label>
@@ -158,7 +162,7 @@ export function TablePlanGrid({
               value={activeSearch}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search table # or name..."
-              className="w-48 rounded-lg border border-line-subtle bg-surface-base px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none sm:w-56"
+              className="w-full rounded-lg border border-line-subtle bg-surface-base px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-brand-primary focus:outline-none sm:w-56"
             />
           </div>
         </div>
@@ -206,8 +210,10 @@ export function TablePlanGrid({
           {visibleTables.map((table) => {
             const meta = TABLE_STATUS_META[table.status];
             const isSelected = selectedTableId === table.id;
+            const isUpdating = updatingTableId === table.id;
             const showSeatAction =
               Boolean(onQuickStatusChange) && table.status === "empty";
+            const showOrderAction = Boolean(onTakeOrder);
 
             return (
               <div
@@ -233,17 +239,17 @@ export function TablePlanGrid({
                   type="button"
                   onClick={() => onSelectTable?.(table)}
                   aria-pressed={isSelected}
-                  className="flex flex-1 flex-col justify-between p-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary"
+                  className="flex flex-1 flex-col justify-between p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary sm:p-4"
                 >
                   <div className="flex w-full items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className={`inline-flex h-8 min-w-[2rem] items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ${meta.numberBadgeClass}`}
+                        className={`inline-flex h-8 min-w-[2rem] shrink-0 items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ${meta.numberBadgeClass}`}
                       >
                         T{table.table_number}
                       </span>
-                      <div>
-                        <p className="text-sm font-bold leading-tight text-ink-primary">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-bold leading-tight text-ink-primary">
                           {table.name}
                         </p>
                         <p className="text-[11px] font-medium opacity-80">
@@ -293,15 +299,27 @@ export function TablePlanGrid({
                   )}
                 </button>
 
-                {showSeatAction && (
-                  <div className="border-t border-current/15 bg-white/40 px-4 py-2 dark:bg-slate-950/30">
-                    <button
-                      type="button"
-                      onClick={() => onQuickStatusChange?.(table, "occupied")}
-                      className="w-full rounded-md border border-current/25 bg-white/80 px-2.5 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-900"
-                    >
-                      Seat Guests
-                    </button>
+                {(showSeatAction || showOrderAction) && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-current/15 bg-white/40 px-3 py-2 dark:bg-slate-950/30">
+                    {showSeatAction && (
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() => onQuickStatusChange?.(table, "occupied")}
+                        className="min-h-[38px] flex-1 rounded-md border border-current/25 bg-white/80 px-2 py-1 text-xs font-semibold text-ink-primary transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900/80 dark:hover:bg-slate-900"
+                      >
+                        {isUpdating ? "Updating..." : "Seat Guests"}
+                      </button>
+                    )}
+                    {showOrderAction && (
+                      <button
+                        type="button"
+                        onClick={() => onTakeOrder?.(table)}
+                        className="min-h-[38px] flex-1 rounded-md bg-brand-primary px-2 py-1 text-xs font-semibold text-brand-contrast transition-opacity hover:opacity-95"
+                      >
+                        {table.status === "empty" ? "Take Order" : "Add Order"}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

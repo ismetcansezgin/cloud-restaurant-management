@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -46,7 +47,12 @@ def _json_default(value: Any) -> str:
 
 
 def _dumps(payload: Any) -> str:
-    return json.dumps(payload, default=_json_default, separators=(",", ":"))
+    return json.dumps(
+        payload,
+        default=_json_default,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
 
 
 def create_redis_client(
@@ -66,10 +72,12 @@ def create_redis_client(
     )
 
 
-async def ping_redis(client: Redis) -> bool:
-    """Return True when Redis responds to PING, False on any connection error."""
+async def ping_redis(client: Redis | None, *, timeout_seconds: float = 3.0) -> bool:
+    """Return True when Redis responds to PING within the timeout, False otherwise."""
+    if client is None:
+        return False
     try:
-        return bool(await client.ping())
+        return bool(await asyncio.wait_for(client.ping(), timeout=timeout_seconds))
     except Exception:
         return False
 

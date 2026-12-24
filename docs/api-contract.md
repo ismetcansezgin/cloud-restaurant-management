@@ -259,7 +259,7 @@ await session.execute(
 #### List Menu Items
 `GET /api/v1/menu?category=Main%20Course&available_only=false`  
 **Allowed Roles:** `waiter`, `chef`, `cashier`, `manager`  
-**Caching:** Served from Redis key `tenant:{tenant_id}:menu` (invalidated on any menu/stock mutation or worker deduction).
+**Caching:** Served from Redis key `tenant:{tenant_id}:menu` (invalidated post-commit on any menu/stock mutation or worker deduction) with HTTP response header `Cache-Control: no-store` so browsers never serve stale availability.
 
 ##### Response `200 OK`
 ```json
@@ -313,6 +313,7 @@ await session.execute(
 }
 ```
 - Response: `200 OK` returning updated item object (`404 Not Found` if item is not in caller's tenant).
+- Side effects: commits DB changes, invalidates Redis cache `tenant:{tenant_id}:menu`, and when `is_available` changes, publishes a canonical `stock_updated` event to `tenant:{tenant_id}:tables`.
 
 #### Update Item Stock (`FR-6`)
 `PATCH /api/v1/menu/{item_id}/stock`  
@@ -373,11 +374,14 @@ await session.execute(
       "capacity": 4,
       "status": "awaiting_order",
       "qr_version": 1,
+      "qr_path": "/qr/eyJhbGciOiJIUzI1NiIs...",
       "updated_at": "2026-12-03T14:25:00Z"
     }
   ]
 }
 ```
+- Sorted deterministically ascending by `table_number` with `Cache-Control: no-store` so live floor-plan state and rotated QR links are never served stale.
+- `qr_path` contains a signed `/qr/<qr_token>` link matching each table's current `qr_version` for `waiter` and `manager` callers, and is `null` for `cashier` callers (preserving the §4.3 QR token RBAC boundary).
 
 #### Create Table
 `POST /api/v1/tables`  

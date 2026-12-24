@@ -31,6 +31,7 @@ import type {
   OrderStatusTransitionResponse,
   QrMenuResponse,
   QrOrderStatusResponse,
+  RealtimeSnapshotResponse,
   RevenueReportQueryParams,
   RevenueReportResponse,
   ServiceHealthResponse,
@@ -44,6 +45,7 @@ import type {
   UpdateMenuStockRequest,
   UpdateMenuStockResponse,
   UpdateTableRequest,
+  WsChannel,
 } from "@/types/api";
 
 export interface ServiceHealthProbeResult {
@@ -296,6 +298,20 @@ export const ordersApi = {
     const { data } = await apiClient.patch<OrderStatusTransitionResponse>(
       `/orders/${orderId}/cancel`,
       payload,
+    );
+    return data;
+  },
+
+  async getSnapshot(
+    channels?: readonly WsChannel[],
+  ): Promise<RealtimeSnapshotResponse> {
+    const params =
+      channels && channels.length > 0
+        ? { channels: channels.join(",") }
+        : undefined;
+    const { data } = await apiClient.get<RealtimeSnapshotResponse>(
+      "/orders/snapshot",
+      params ? { params } : undefined,
     );
     return data;
   },

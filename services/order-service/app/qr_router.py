@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -161,6 +161,7 @@ def _project_qr_menu_item(raw: dict[str, Any]) -> QrMenuItemOut:
 @router.get("/{token}/menu", response_model=QrMenuResponse, status_code=status.HTTP_200_OK)
 async def get_qr_menu(
     request: Request,
+    response: Response,
     context: Annotated[_QrTableContext, Depends(resolve_qr_context)],
     session: Annotated[AsyncSession, Depends(get_qr_tenant_db_session)],
 ) -> QrMenuResponse:
@@ -189,6 +190,7 @@ async def get_qr_menu(
                 ttl_seconds=context.settings.menu_cache_ttl_seconds,
             )
 
+    response.headers["Cache-Control"] = "no-store"
     return QrMenuResponse(
         tenant_name=context.tenant.name,
         table_id=context.table.id,
@@ -253,6 +255,7 @@ async def place_qr_order(
 )
 async def get_qr_order_status(
     order_id: UUID,
+    response: Response,
     context: Annotated[_QrTableContext, Depends(resolve_qr_context)],
     session: Annotated[AsyncSession, Depends(get_qr_tenant_db_session)],
 ) -> QrOrderStatusOut:
@@ -275,6 +278,7 @@ async def get_qr_order_status(
         )
 
     sorted_items = sorted(order.items, key=lambda item: (item.created_at, item.id))
+    response.headers["Cache-Control"] = "no-store"
     return QrOrderStatusOut(
         order_id=order.id,
         status=OrderStatus(order.status),

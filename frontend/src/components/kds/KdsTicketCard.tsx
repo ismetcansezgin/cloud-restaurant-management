@@ -134,13 +134,13 @@ export function KdsTicketCard({
               <span className="inline-flex min-w-[2rem] justify-center rounded bg-surface-muted px-1.5 py-0.5 font-mono text-xs font-extrabold text-brand-primary">
                 {item.quantity}x
               </span>
-              <span className="text-sm font-semibold text-ink-primary">
+              <span className="min-w-0 break-words text-sm font-semibold text-ink-primary">
                 {item.name}
               </span>
             </div>
 
             {item.notes && item.notes.trim().length > 0 && (
-              <p className="mt-1.5 rounded border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-100">
+              <p className="mt-1.5 break-words rounded border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-100">
                 Note: {item.notes}
               </p>
             )}
@@ -163,7 +163,7 @@ export function KdsTicketCard({
               type="button"
               disabled={isUpdating}
               onClick={() => onStartPreparing(order)}
-              className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-[40px] rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
             >
               Start Preparing
             </button>
@@ -174,7 +174,7 @@ export function KdsTicketCard({
               type="button"
               disabled={isUpdating}
               onClick={() => onMarkReady(order)}
-              className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-[40px] rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isUpdating ? "Updating..." : "Mark Ready"}
             </button>
