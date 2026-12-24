@@ -152,10 +152,16 @@ def audit_mobile_lan_infra_contracts(root_dir: Path = ROOT_DIR) -> dict[str, Any
     env_ts_text = (root_dir / "frontend" / "src" / "lib" / "env.ts").read_text(encoding="utf-8")
     env_example_text = (root_dir / ".env.example").read_text(encoding="utf-8")
 
-    # 1. Nginx Compose port bindings must expose 80 & 443 on all interfaces (not 127.0.0.1)
-    for port_line in ('"${NGINX_HTTP_PORT:-80}:80"', '"${NGINX_HTTPS_PORT:-443}:443"'):
-        if port_line not in compose_text:
-            raise AssertionError(f"docker-compose.yml missing all-interface Nginx port {port_line}")
+    # 1. Nginx Compose port bindings must expose host 80 & 443 on all interfaces (not 127.0.0.1)
+    for label, accepted_ports in (
+        ("HTTP", ('"${NGINX_HTTP_PORT:-80}:8080"', '"${NGINX_HTTP_PORT:-80}:80"')),
+        ("HTTPS", ('"${NGINX_HTTPS_PORT:-443}:8443"', '"${NGINX_HTTPS_PORT:-443}:443"')),
+    ):
+        if not any(port_line in compose_text for port_line in accepted_ports):
+            raise AssertionError(
+                f"docker-compose.yml missing all-interface Nginx {label} port mapping "
+                f"(expected one of {accepted_ports})"
+            )
     if "127.0.0.1:${NGINX_HTTPS_PORT" in compose_text:
         raise AssertionError("Nginx port 443 must not be bound exclusively to 127.0.0.1")
 

@@ -586,7 +586,7 @@ class _CdpClient:
         return result.get("result", {}).get("value")
 
 
-async def _wait_for_cdp_page_ws_url(port: int, *, timeout_seconds: float = 15.0) -> str:
+async def _wait_for_cdp_page_ws_url(port: int, *, timeout_seconds: float = 30.0) -> str:
     import httpx
 
     deadline = time.perf_counter() + timeout_seconds
@@ -599,9 +599,19 @@ async def _wait_for_cdp_page_ws_url(port: int, *, timeout_seconds: float = 15.0)
                     for target in targets:
                         if target.get("type") == "page" and target.get("webSocketDebuggerUrl"):
                             return str(target["webSocketDebuggerUrl"])
-            except httpx.HTTPError:
+                    # Headless Chrome on Linux occasionally boots with 0 page targets;
+                    # explicitly open about:blank via CDP HTTP endpoint.
+                    for method in ("PUT", "GET"):
+                        new_res = await client.request(
+                            method, f"http://127.0.0.1:{port}/json/new?about:blank"
+                        )
+                        if new_res.status_code == 200:
+                            created = new_res.json()
+                            if created.get("webSocketDebuggerUrl"):
+                                return str(created["webSocketDebuggerUrl"])
+            except (httpx.HTTPError, ValueError):
                 pass
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.25)
     raise RuntimeError(f"Timed out waiting for headless Chromium CDP target on port {port}")
 
 
