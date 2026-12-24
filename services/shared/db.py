@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -22,10 +23,12 @@ from .config import get_settings
 
 def create_db_engine(database_url: str | None = None, *, echo: bool = False) -> AsyncEngine:
     """Create an async SQLAlchemy engine using asyncpg with pre-ping enabled."""
-    url = database_url or get_settings().database_url
+    settings = get_settings()
+    url = database_url or settings.database_url
+    effective_echo = False if settings.is_strict_env else bool(echo)
     return create_async_engine(
         url,
-        echo=echo,
+        echo=effective_echo,
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=20,
@@ -52,12 +55,38 @@ async def set_tenant_context(session: AsyncSession, tenant_id: UUID | str) -> UU
     return parsed_id
 
 
-async def check_database_health(engine: AsyncEngine) -> bool:
-    """Execute a lightweight `SELECT 1` readiness probe against PostgreSQL."""
-    try:
+async def check_database_health(
+    engine: AsyncEngine,
+    *,
+    timeout_seconds: float = 3.0,
+) -> bool:
+    """Execute a bounded `SELECT 1` readiness probe against PostgreSQL."""
+
+    async def _probe() -> bool:
         async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-        return True
+            result = await conn.execute(text("SELECT 1"))
+            return result.scalar() == 1
+
+    try:
+        return bool(await asyncio.wait_for(_probe(), timeout=timeout_seconds))
+    except Exception:
+        return False
+
+
+async def check_session_factory_health(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    timeout_seconds: float = 3.0,
+) -> bool:
+    """Execute a bounded `SELECT 1` readiness probe using an AsyncSession factory."""
+
+    async def _probe() -> bool:
+        async with session_factory() as session:
+            result = await session.execute(text("SELECT 1"))
+            return result.scalar() == 1
+
+    try:
+        return bool(await asyncio.wait_for(_probe(), timeout=timeout_seconds))
     except Exception:
         return False
 
