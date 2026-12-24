@@ -1,24 +1,33 @@
 # =============================================================================
-# Async Stock Deduction Queue Worker Dockerfile (Day 10)
+# Async Stock Deduction Queue Worker Slim Multi-Stage Dockerfile (Day 22)
 # Build from repository root:
 #   docker build -f services/stock-worker/Dockerfile -t stock-worker:dev .
 # =============================================================================
 
 ARG BASE_IMAGE=restaurant-saas-base:dev
-FROM ${BASE_IMAGE}
 
+# Stage 1: Stage clean worker sources & healthcheck probe without root chown bloat
+FROM python:3.12-slim AS source
+ARG SERVICE_DIR=stock-worker
+COPY infra/docker/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
+COPY services/shared /app/services/shared
+COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
+RUN chmod 755 /usr/local/bin/worker_healthcheck.py \
+    && find /app/services -type d -name "__pycache__" -prune -exec rm -rf {} + \
+    && find /app/services -type f -name "*.py[co]" -delete
+
+# Stage 2: Slim non-root production runtime image (UID 10001)
+FROM ${BASE_IMAGE} AS runtime
 ARG SERVICE_DIR=stock-worker
 ENV SERVICE_MODE="worker" \
     WORKER_MODULE="worker" \
     PYTHONPATH="/app/services:/app/services/${SERVICE_DIR}"
 
-USER root
-COPY services/shared /app/services/shared
-COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
-RUN chown -R appuser:appgroup /app/services
-USER appuser
+COPY --from=source --chmod=755 /usr/local/bin/worker_healthcheck.py /usr/local/bin/worker_healthcheck.py
+COPY --from=source --chown=appuser:appgroup /app/services /app/services
 
+USER appuser
 WORKDIR /app/services/${SERVICE_DIR}
 
-HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-    CMD python -c "import os, pathlib, sys, time; p = pathlib.Path(os.getenv('WORKER_HEARTBEAT_PATH', '/tmp/stock-worker-heartbeat')); sys.exit(0 if p.exists() and (time.time() - p.stat().st_mtime) < 60 else 1)"
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD python /usr/local/bin/worker_healthcheck.py || exit 1
