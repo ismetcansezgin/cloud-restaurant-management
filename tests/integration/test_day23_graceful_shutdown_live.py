@@ -124,7 +124,7 @@ async def test_in_flight_order_commits_during_shutdown_drain_without_loss(
         assert drained_cleanly is True
         assert remaining == 0
         assert order_resp.status_code == 201, order_resp.text
-        created_order_id = order_resp.json()["id"]
+        created_order_id = order_resp.json()["order_id"]
 
         ready_res = await client.get("/api/v1/orders/readyz")
         assert ready_res.status_code == 503
