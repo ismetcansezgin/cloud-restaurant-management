@@ -1,0 +1,35 @@
+# =============================================================================
+# Database Bootstrap Migrator/Seeder Multi-Stage Dockerfile (Day 23 — NFR-3/13)
+# Build from repository root:
+#   docker build -f infra/docker/Dockerfile.migrator -t restaurant-db-migrator:dev .
+#
+# Runs Alembic `upgrade head` and optional idempotent demo seed inside a
+# hardened non-root Kubernetes Job (`k8s/base/db-migrate-job.yaml`).
+# =============================================================================
+
+ARG BASE_IMAGE=restaurant-saas-base:dev
+
+# Stage 1: Stage clean migrations, shared models, and bootstrap scripts
+FROM python:3.12-slim AS source
+COPY alembic.ini /app/alembic.ini
+COPY alembic /app/alembic
+COPY services/shared /app/services/shared
+COPY scripts/seed.py /app/scripts/seed.py
+COPY scripts/run_db_bootstrap.py /app/scripts/run_db_bootstrap.py
+RUN find /app -type d -name "__pycache__" -prune -exec rm -rf {} + \
+    && find /app -type f -name "*.py[co]" -delete
+
+# Stage 2: Slim non-root production runtime image (UID 10001)
+FROM ${BASE_IMAGE} AS runtime
+ENV PYTHONPATH="/app:/app/services" \
+    ALEMBIC_CONFIG_PATH="/app/alembic.ini" \
+    APP_ENV="production" \
+    RUN_DEMO_SEED="false" \
+    ALLOW_PRODUCTION_SEED="false"
+
+COPY --from=source --chown=appuser:appgroup /app /app
+
+USER appuser
+WORKDIR /app
+
+ENTRYPOINT ["python", "/app/scripts/run_db_bootstrap.py"]
