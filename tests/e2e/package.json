@@ -1,0 +1,22 @@
+{
+  "name": "cloud-restaurant-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:list": "playwright test --list",
+    "test:e2e:desktop": "playwright test --project=desktop-chromium --project=tablet-waiter",
+    "test:e2e:mobile": "playwright test --project=mobile-android-chrome --project=mobile-ios-safari",
+    "typecheck": "tsc --noEmit",
+    "test:node": "node --test test_*.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "typescript": "~5.7.2"
+  }
+}
