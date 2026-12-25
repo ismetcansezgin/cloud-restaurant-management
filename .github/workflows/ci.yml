@@ -122,6 +122,25 @@ jobs:
       - name: Syntax-check helper Python scripts
         run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
+      - name: Validate Kubernetes base manifests with kubectl kustomize and dry-run (Day 23)
+        run: |
+          set -euo pipefail
+          kustomize_err=$(mktemp)
+          kubectl kustomize k8s/base/ > /tmp/k8s-base-rendered.yaml 2>"${kustomize_err}"
+          if [ -s "${kustomize_err}" ]; then
+            echo "ERROR: kubectl kustomize emitted warnings/errors:" >&2
+            cat "${kustomize_err}" >&2
+            exit 1
+          fi
+          dry_run_err=$(mktemp)
+          kubectl apply --dry-run=client --validate=false -k k8s/base/ 2>"${dry_run_err}"
+          if [ -s "${dry_run_err}" ]; then
+            echo "ERROR: kubectl apply --dry-run=client emitted warnings/errors:" >&2
+            cat "${dry_run_err}" >&2
+            exit 1
+          fi
+          echo "k8s/base/ passed kubectl kustomize and client dry-run with zero warnings."
+
   live-stack-smoke:
     name: Live Docker Compose Stack & Integration Smoke
     runs-on: ubuntu-latest
