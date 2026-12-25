@@ -17,6 +17,8 @@ from shared.redis_client import kds_channel, tables_channel
 
 from .auth import is_event_permitted
 
+WS_CLOSE_GOING_AWAY = 1001
+
 
 def utc_now_z() -> str:
     """Return current UTC timestamp formatted with trailing `Z`."""
@@ -148,9 +150,15 @@ class TenantRoomHub:
 
         self._wakeup = asyncio.Event()
         self._stop_event = asyncio.Event()
+        self._draining = False
         self._listener_task: asyncio.Task[None] | None = None
         self._pubsub: Any | None = None
         self._get_message_fn: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
+
+    @property
+    def is_draining(self) -> bool:
+        """Return True once graceful shutdown drain has started."""
+        return self._draining
 
     @property
     def is_listener_running(self) -> bool:
@@ -190,6 +198,7 @@ class TenantRoomHub:
 
     async def start(self) -> None:
         """Start the single-owner Redis Pub/Sub listener if Redis supports `pubsub()`."""
+        self._draining = False
         self._stop_event.clear()
         if self._redis is None or not callable(getattr(self._redis, "pubsub", None)):
             return
@@ -200,8 +209,85 @@ class TenantRoomHub:
             name="realtime-gateway-pubsub-hub",
         )
 
-    async def stop(self) -> None:
-        """Stop the Pub/Sub listener and close any remaining WebSocket connections."""
+    async def drain_and_close_connections(
+        self,
+        *,
+        close_timeout: float = 2.0,
+        drain_timeout: float = 10.0,
+    ) -> int:
+        """Notify and close all active WebSocket clients concurrently with 1001 Going Away."""
+        self._draining = True
+        unique_conns: set[ClientConnection] = set()
+        for conns in self._rooms.values():
+            unique_conns.update(conns)
+        self._rooms.clear()
+
+        if not unique_conns:
+            return 0
+
+        notice_timeout = min(close_timeout, 1.0)
+        shutdown_payload = {
+            "type": "server_shutdown",
+            "reason": "Server shutting down",
+            "reconnect": True,
+            "timestamp": utc_now_z(),
+        }
+
+        async def _close_one(conn: ClientConnection) -> bool:
+            await conn.send_json(shutdown_payload, send_timeout=notice_timeout)
+            try:
+                async with conn.send_lock:
+                    await asyncio.wait_for(
+                        conn.websocket.close(
+                            code=WS_CLOSE_GOING_AWAY,
+                            reason="Server shutting down",
+                        ),
+                        timeout=close_timeout,
+                    )
+                return True
+            except Exception:
+                return False
+
+        tasks = [asyncio.create_task(_close_one(conn)) for conn in unique_conns]
+        closed_count = 0
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True),
+                timeout=max(drain_timeout, close_timeout),
+            )
+            closed_count = sum(1 for item in results if item is True)
+        except TimeoutError:
+            for task in tasks:
+                if task.done() and not task.cancelled():
+                    try:
+                        if task.result() is True:
+                            closed_count += 1
+                    except Exception:
+                        pass
+                else:
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        self._logger.info(
+            "ws_shutdown_drain_completed",
+            extra={
+                "fields": {
+                    "total_connections": len(unique_conns),
+                    "closed_connections": closed_count,
+                    "close_code": WS_CLOSE_GOING_AWAY,
+                }
+            },
+        )
+        return closed_count
+
+    async def stop(
+        self,
+        *,
+        close_timeout: float = 2.0,
+        drain_timeout: float = 10.0,
+    ) -> int:
+        """Stop the Pub/Sub listener and gracefully drain remaining WebSocket connections."""
+        self._draining = True
         self._stop_event.set()
         self._wakeup.set()
 
@@ -218,17 +304,10 @@ class TenantRoomHub:
             self._listener_task = None
 
         await self._close_pubsub()
-
-        unique_conns: set[ClientConnection] = set()
-        for conns in self._rooms.values():
-            unique_conns.update(conns)
-        self._rooms.clear()
-
-        for conn in unique_conns:
-            try:
-                await conn.websocket.close(code=1001, reason="Server shutting down")
-            except Exception:
-                pass
+        return await self.drain_and_close_connections(
+            close_timeout=close_timeout,
+            drain_timeout=drain_timeout,
+        )
 
     async def register(self, conn: ClientConnection) -> None:
         """Register `conn` in its authorized rooms and wait for Redis channel subscription."""

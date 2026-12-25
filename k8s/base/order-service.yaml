@@ -38,7 +38,7 @@ spec:
         app.kubernetes.io/part-of: cloud-restaurant-management
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -70,6 +70,10 @@ spec:
               value: "8003"
             - name: ORDER_SERVICE_PORT
               value: "8003"
+            - name: UVICORN_GRACEFUL_SHUTDOWN_TIMEOUT
+              value: "30"
+            - name: ORDER_SHUTDOWN_DRAIN_TIMEOUT_SECONDS
+              value: "25"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -85,6 +89,13 @@ spec:
                 secretKeyRef:
                   name: restaurant-secrets
                   key: QR_TOKEN_SECRET_KEY
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
           readinessProbe:
             httpGet:
               path: /api/v1/orders/readyz
