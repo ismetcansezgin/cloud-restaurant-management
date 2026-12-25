@@ -122,6 +122,25 @@ jobs:
       - name: Syntax-check helper Python scripts
         run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
+      - name: Validate Kubernetes base manifests with kubectl kustomize and kubeconform (Day 23)
+        run: |
+          set -euo pipefail
+          kustomize_err=$(mktemp)
+          if ! kubectl kustomize k8s/base/ > /tmp/k8s-base-rendered.yaml 2>"${kustomize_err}"; then
+            echo "ERROR: kubectl kustomize failed:" >&2
+            cat "${kustomize_err}" >&2
+            exit 1
+          fi
+          if [ -s "${kustomize_err}" ]; then
+            echo "ERROR: kubectl kustomize emitted warnings:" >&2
+            cat "${kustomize_err}" >&2
+            exit 1
+          fi
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /tmp kubeconform
+          /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/k8s-base-rendered.yaml
+          echo "k8s/base/ passed kubectl kustomize (zero warnings) and strict Kubernetes 1.30 schema validation."
+
   live-stack-smoke:
     name: Live Docker Compose Stack & Integration Smoke
     runs-on: ubuntu-latest
