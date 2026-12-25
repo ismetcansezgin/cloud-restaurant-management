@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -89,10 +89,10 @@ async def test_in_flight_order_commits_during_shutdown_drain_without_loss(
         assert item is not None
 
     token = create_access_token(
-        subject=waiter.id,
+        user_id=waiter.id,
         tenant_id=tenant.id,
         role=UserRole.WAITER,
-        secret_key=TEST_JWT_SECRET,
+        settings=settings,
     )
     app = main_mod.create_app(
         settings,
@@ -133,7 +133,7 @@ async def test_in_flight_order_commits_during_shutdown_drain_without_loss(
     # Confirm the order row is durably committed in PostgreSQL (zero dropped orders).
     async with seeded_isolated_db.tenant_session(tenant.id) as session:
         persisted = (
-            await session.execute(select(Order).where(Order.id == created_order_id))
+            await session.execute(select(Order).where(Order.id == UUID(created_order_id)))
         ).scalar_one_or_none()
         assert persisted is not None
         assert str(persisted.table_id) == str(table.id)
