@@ -303,4 +303,4 @@ def test_all_configmap_and_secret_references_resolve_and_ci_validates_k8s_base()
 
     ci_text = CI_FILE.read_text(encoding="utf-8")
     assert "kubectl kustomize k8s/base/" in ci_text
-    assert "kubectl apply --dry-run=client" in ci_text
+    assert "kubeconform -strict" in ci_text
