@@ -38,7 +38,7 @@ spec:
         app.kubernetes.io/part-of: cloud-restaurant-management
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -70,11 +70,24 @@ spec:
               value: "8005"
             - name: REALTIME_GATEWAY_PORT
               value: "8005"
+            - name: UVICORN_GRACEFUL_SHUTDOWN_TIMEOUT
+              value: "25"
+            - name: WS_SHUTDOWN_DRAIN_SECONDS
+              value: "10"
+            - name: WS_CLOSE_TIMEOUT_SECONDS
+              value: "2"
             - name: JWT_SECRET_KEY
               valueFrom:
                 secretKeyRef:
                   name: restaurant-secrets
                   key: JWT_SECRET_KEY
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
           readinessProbe:
             httpGet:
               path: /ws/readyz

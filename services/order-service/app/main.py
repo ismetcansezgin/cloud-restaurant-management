@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -9,6 +11,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from shared.audit import configure_json_logging
 from shared.cors import configure_cors
@@ -26,6 +29,88 @@ from .router import router as order_router
 from .snapshot_router import router as snapshot_router
 
 SERVICE_NAME = "order-service"
+
+_PROBE_PATHS: frozenset[str] = frozenset(
+    {
+        "/healthz",
+        "/readyz",
+        "/api/v1/orders/healthz",
+        "/api/v1/orders/readyz",
+    }
+)
+
+
+class InFlightRequestTrackerMiddleware:
+    """Pure-ASGI middleware tracking active non-probe HTTP requests for graceful drain."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http" or scope.get("path", "") in _PROBE_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        fastapi_app = scope.get("app")
+        app_state = getattr(fastapi_app, "state", None)
+        if app_state is None or not hasattr(app_state, "in_flight_drained"):
+            await self.app(scope, receive, send)
+            return
+
+        app_state.in_flight_requests = int(getattr(app_state, "in_flight_requests", 0)) + 1
+        app_state.in_flight_drained.clear()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            remaining = max(0, int(getattr(app_state, "in_flight_requests", 0)) - 1)
+            app_state.in_flight_requests = remaining
+            if remaining == 0:
+                app_state.in_flight_drained.set()
+
+
+async def drain_in_flight_requests(
+    application: FastAPI,
+    *,
+    timeout_seconds: float = 25.0,
+    logger: logging.Logger | None = None,
+) -> tuple[bool, int]:
+    """Mark order-service shutting down and wait for active requests to finish committing."""
+    application.state.is_shutting_down = True
+    in_flight = int(getattr(application.state, "in_flight_requests", 0))
+    if in_flight <= 0:
+        return True, 0
+
+    if logger is not None:
+        logger.info(
+            "order_shutdown_drain_started",
+            extra={
+                "fields": {
+                    "in_flight_requests": in_flight,
+                    "timeout_seconds": timeout_seconds,
+                }
+            },
+        )
+
+    drained_event: asyncio.Event | None = getattr(application.state, "in_flight_drained", None)
+    drained_cleanly = True
+    if drained_event is not None:
+        try:
+            await asyncio.wait_for(drained_event.wait(), timeout=timeout_seconds)
+        except TimeoutError:
+            drained_cleanly = False
+
+    remaining = int(getattr(application.state, "in_flight_requests", 0))
+    if logger is not None:
+        logger.info(
+            "order_shutdown_drain_completed",
+            extra={
+                "fields": {
+                    "drained_cleanly": drained_cleanly,
+                    "remaining_in_flight": remaining,
+                }
+            },
+        )
+    return drained_cleanly, remaining
 
 
 def create_app(
@@ -71,7 +156,11 @@ def create_app(
         try:
             yield
         finally:
-            application.state.is_shutting_down = True
+            await drain_in_flight_requests(
+                application,
+                timeout_seconds=cfg.order_shutdown_drain_timeout_seconds,
+                logger=logger,
+            )
             if owns_redis and application.state.redis is not None:
                 await close_redis(application.state.redis)
             if owns_engine and engine is not None:
@@ -89,15 +178,20 @@ def create_app(
     )
     application.state.settings = cfg
     application.state.is_shutting_down = False
+    application.state.in_flight_requests = 0
+    drained_event = asyncio.Event()
+    drained_event.set()
+    application.state.in_flight_drained = drained_event
     application.state.redis = redis_client
     application.state.db_engine = db_engine
     application.state.db_session_factory = db_session_factory
 
-    # Register IdempotencyKeyMiddleware and QRRateLimitMiddleware before CORS
-    # (LIFO execution order) so CORS headers wrap 429/401/400 middleware responses.
+    # Register InFlightRequestTrackerMiddleware outermost (LIFO) so even 429/401/400
+    # middleware responses are tracked accurately during shutdown drain.
     application.add_middleware(IdempotencyKeyMiddleware)
     application.add_middleware(QRRateLimitMiddleware)
     configure_cors(application, cfg)
+    application.add_middleware(InFlightRequestTrackerMiddleware)
 
     @application.exception_handler(SoldOutError)
     async def sold_out_exception_handler(
