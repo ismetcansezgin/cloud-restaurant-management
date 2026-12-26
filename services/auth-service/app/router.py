@@ -17,7 +17,7 @@ from shared.auth import CurrentUser, get_current_user, require_manager
 from shared.db import get_db_session, get_tenant_db_session, set_tenant_context
 from shared.models import Tenant, User, UserRole
 from shared.qr_protection import extract_client_ip
-from shared.redis_client import is_jti_revoked, revoke_jti
+from shared.redis_client import claim_jti_revocation, is_jti_revoked, revoke_jti
 from shared.security import (
     TokenError,
     TokenExpiredError,
@@ -80,8 +80,12 @@ async def _record_failed_login(
     if redis_client is None or not hasattr(redis_client, "incr"):
         return
     attempts = int(await redis_client.incr(key))
-    if attempts == 1 and hasattr(redis_client, "expire"):
-        await redis_client.expire(key, window_seconds)
+    if hasattr(redis_client, "expire"):
+        needs_ttl = attempts == 1
+        if not needs_ttl and hasattr(redis_client, "ttl"):
+            needs_ttl = int(await redis_client.ttl(key)) < 0
+        if needs_ttl:
+            await redis_client.expire(key, window_seconds)
 
 
 async def _clear_failed_login(redis_client: Any, key: str) -> None:
@@ -288,7 +292,17 @@ async def refresh_tokens(
 
     if redis_client is not None:
         now = int(datetime.now(UTC).timestamp())
-        await revoke_jti(redis_client, payload.jti, max(1, payload.exp - now))
+        claimed = await claim_jti_revocation(
+            redis_client,
+            payload.jti,
+            max(1, payload.exp - now),
+        )
+        if not claimed:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=REVOKED_REFRESH_TOKEN_DETAIL,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     new_access = create_access_token(
         user_id=user.id,
