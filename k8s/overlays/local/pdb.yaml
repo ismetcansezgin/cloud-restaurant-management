@@ -1,0 +1,94 @@
+# =============================================================================
+# PodDisruptionBudgets — NFR-6 & NFR-13 High-Availability Guarantees
+# All 6 user-facing stateless Deployments run with >= 2 replicas in local overlay
+# so `minAvailable: 1` protects availability during node drains & rolling updates.
+# =============================================================================
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-service-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: menu-stock-service-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: menu-stock-service
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: menu-stock-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: order-service
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: billing-reports-service-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: billing-reports-service
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: billing-reports-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: realtime-gateway-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: realtime-gateway
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: realtime-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend-pdb
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/component: availability
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
