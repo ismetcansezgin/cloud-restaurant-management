@@ -154,6 +154,21 @@ async def revoke_jti(client: Redis, jti: str, ttl_seconds: int) -> None:
     await client.set(revoked_jti_key(jti), "1", ex=ttl_seconds)
 
 
+async def claim_jti_revocation(client: Redis, jti: str, ttl_seconds: int) -> bool:
+    """Atomically revoke a JTI once via SET NX EX; return False if already revoked."""
+    if ttl_seconds <= 0:
+        return False
+    key = revoked_jti_key(jti)
+    try:
+        claimed = await client.set(key, "1", ex=ttl_seconds, nx=True)
+    except TypeError:
+        if await client.exists(key):
+            return False
+        await client.set(key, "1", ex=ttl_seconds)
+        return True
+    return bool(claimed)
+
+
 async def is_jti_revoked(client: Redis, jti: str) -> bool:
     """Return True if a JWT identifier has been explicitly revoked."""
     return bool(await client.exists(revoked_jti_key(jti)))
