@@ -47,3 +47,27 @@ E2E_BASE_URL=http://127.0.0.1:4173 npm run test:e2e:mobile
 - `SEED_DEFAULT_PASSWORD` — seeded staff account password (default: `DemoPass123!`)
 - `E2E_TENANT_SLUG` — primary seeded restaurant slug (default: `bistro-istanbul`)
 - `E2E_SECONDARY_TENANT_SLUG` — secondary seeded restaurant slug (default: `aegean-kitchen`)
+
+## Reusable Auth & Table Seeding Fixtures (Day 24)
+
+Import `test` and `expect` from `../fixtures/index.js` instead of `@playwright/test` to reuse role authentication and idempotent test-table seeding across E2E specs:
+
+- `fixtures/env.ts` — `E2E_TENANT_DOMAINS`, `E2E_STORAGE_KEYS` (`crm_access_token`, `crm_refresh_token`, `crm_user`, `crm_theme`), and `getSeededAccountForTenant(role, tenantSlug?)`.
+- `fixtures/auth.ts` — `loginViaApi`, `injectSessionIntoContext`, `injectSessionIntoPage`, `loginAsRoleViaUi`, `loginAndOpenPortal`, and `createAuthenticatedPage`.
+- `fixtures/tables.ts` — `DEFAULT_E2E_TEST_TABLES` (Tables `91` & `92`, safely above `scripts/seed.py`'s 12 seeded tables), `listTables`, `ensureTestTable` (idempotent on `409 Conflict` with optional reset to `"empty"`), `getTableQrToken`, `seedTestTables`, `resetTableToEmpty`, and `ensureMenuItemStock`.
+- `fixtures/index.ts` — Playwright `test.extend<E2eFixtures>` providing:
+  - `loginAs(role, options?)` — API login cached per `(tenantSlug, role)` within a test.
+  - `openRolePage(role, options?)` — isolated authenticated `BrowserContext` + `Page` (auto-closed on teardown).
+  - `seedTables(specs?, options?)` — manager-authenticated idempotent table seeding with optional QR token retrieval.
+
+```ts
+import { expect, test } from "../fixtures/index.js";
+
+test("waiter sees seeded E2E table", async ({ openRolePage, seedTables }) => {
+  const [table] = await seedTables();
+  const { page } = await openRolePage("waiter");
+  await expect(page.getByText(table.table.name)).toBeVisible();
+});
+```
+
+`specs/fixtures.spec.ts` covers both offline mocked contract checks (all 4 staff roles via session injection + UI login flow) and an opt-in live-stack test gated by `E2E_LIVE_STACK=true` / `LIVE_TLS_BASE_URL`.

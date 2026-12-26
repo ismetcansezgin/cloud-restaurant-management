@@ -25,6 +25,18 @@ export const E2E_SECONDARY_TENANT_SLUG =
 export const E2E_DEFAULT_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD || "DemoPass123!";
 
+export const E2E_TENANT_DOMAINS: Record<string, string> = {
+  "bistro-istanbul": "bistro.local",
+  "aegean-kitchen": "aegean.local",
+};
+
+export const E2E_STORAGE_KEYS = {
+  accessToken: "crm_access_token",
+  refreshToken: "crm_refresh_token",
+  user: "crm_user",
+  theme: "crm_theme",
+} as const;
+
 export const E2E_SEEDED_ACCOUNTS: Record<StaffRole, SeededAccount> = {
   waiter: {
     role: "waiter",
@@ -47,6 +59,21 @@ export const E2E_SEEDED_ACCOUNTS: Record<StaffRole, SeededAccount> = {
     homeRoute: "/manager",
   },
 };
+
+export function getSeededAccountForTenant(
+  role: StaffRole,
+  tenantSlug: string = E2E_DEFAULT_TENANT_SLUG,
+): SeededAccount {
+  const normalizedSlug = tenantSlug.trim().toLowerCase();
+  const base = E2E_SEEDED_ACCOUNTS[role];
+  const domain =
+    E2E_TENANT_DOMAINS[normalizedSlug] || `${normalizedSlug}.local`;
+  return {
+    role: base.role,
+    email: `${role}@${domain}`,
+    homeRoute: base.homeRoute,
+  };
+}
 
 export const E2E_PORTAL_ROUTES = [
   "/login",
