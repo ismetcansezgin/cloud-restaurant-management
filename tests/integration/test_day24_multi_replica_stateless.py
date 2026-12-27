@@ -24,7 +24,7 @@ from sqlalchemy import select
 from tests.conftest import TEST_JWT_SECRET, TEST_QR_SECRET, InMemoryRedis, IsolatedTestDB
 
 from shared.db import create_db_engine, create_session_factory
-from shared.models import RestaurantTable, Tenant, UserRole
+from shared.models import RestaurantTable, Tenant, User, UserRole
 from shared.qr_protection import verify_qr_table_access
 from shared.redis_client import (
     claim_jti_revocation,
@@ -296,6 +296,23 @@ async def test_multi_replica_menu_stock_service_stateless_redis_cache_and_postgr
         ).scalars().first()
         assert bistro_table is not None
 
+    async with seeded_isolated_db.admin_session_factory() as session:
+        bistro_manager = (
+            await session.execute(
+                select(User).where(User.tenant_id == bistro.id, User.role == UserRole.MANAGER)
+            )
+        ).scalar_one()
+        bistro_waiter = (
+            await session.execute(
+                select(User).where(User.tenant_id == bistro.id, User.role == UserRole.WAITER)
+            )
+        ).scalar_one()
+        aegean_manager = (
+            await session.execute(
+                select(User).where(User.tenant_id == aegean.id, User.role == UserRole.MANAGER)
+            )
+        ).scalar_one()
+
     shared_settings = settings_cls(
         _env_file=None,
         jwt_secret_key=TEST_JWT_SECRET,
@@ -328,16 +345,19 @@ async def test_multi_replica_menu_stock_service_stateless_redis_cache_and_postgr
 
     mgr_a_hdrs = {
         "Authorization": (
-            f"Bearer {create_access_token(user_id=uuid4(), tenant_id=bistro.id, role=UserRole.MANAGER, settings=shared_settings)}"  # noqa: E501
+            f"Bearer {create_access_token(user_id=bistro_manager.id, tenant_id=bistro.id, role=UserRole.MANAGER, settings=shared_settings)}"  # noqa: E501
         )
     }
     waiter_a_tok = create_access_token(
-        user_id=uuid4(), tenant_id=bistro.id, role=UserRole.WAITER, settings=shared_settings
+        user_id=bistro_waiter.id,
+        tenant_id=bistro.id,
+        role=UserRole.WAITER,
+        settings=shared_settings,
     )
     waiter_a_hdrs = {"Authorization": f"Bearer {waiter_a_tok}"}
     mgr_b_hdrs = {
         "Authorization": (
-            f"Bearer {create_access_token(user_id=uuid4(), tenant_id=aegean.id, role=UserRole.MANAGER, settings=shared_settings)}"  # noqa: E501
+            f"Bearer {create_access_token(user_id=aegean_manager.id, tenant_id=aegean.id, role=UserRole.MANAGER, settings=shared_settings)}"  # noqa: E501
         )
     }
 
