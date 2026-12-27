@@ -1,6 +1,6 @@
 # =============================================================================
-# Zero-Downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) & Multi-Replica HA
-# Applies across all 7 application Deployments (NFR-2, NFR-6, NFR-13).
+# Zero-Downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1), preStop Drain,
+# & Multi-Replica HA across all 7 application Deployments (NFR-2, NFR-6, NFR-13).
 # =============================================================================
 apiVersion: apps/v1
 kind: Deployment
@@ -15,6 +15,17 @@ spec:
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+  template:
+    spec:
+      containers:
+        - name: auth-service
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -29,6 +40,17 @@ spec:
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+  template:
+    spec:
+      containers:
+        - name: menu-stock-service
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -57,6 +79,17 @@ spec:
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+  template:
+    spec:
+      containers:
+        - name: billing-reports-service
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -85,6 +118,17 @@ spec:
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+  template:
+    spec:
+      containers:
+        - name: frontend
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
 ---
 apiVersion: apps/v1
 kind: Deployment
