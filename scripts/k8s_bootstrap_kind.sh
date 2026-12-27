@@ -31,14 +31,8 @@ kubectl cluster-info --context "kind-${CLUSTER_NAME}"
 
 echo "[k8s-bootstrap] Step 2/7: Installing NGINX Ingress Controller (${INGRESS_NGINX_VERSION}) + TLS 1.3 patch..."
 kubectl apply -f "https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/kind/deploy.yaml"
-kubectl wait --namespace ingress-nginx \
-    --for=condition=ready pod \
-    --selector=app.kubernetes.io/component=controller \
-    --timeout=180s
-
 kubectl patch configmap ingress-nginx-controller -n ingress-nginx \
     --patch-file k8s/overlays/local/ingress-nginx-tls13-patch.yaml
-kubectl rollout restart deployment/ingress-nginx-controller -n ingress-nginx
 kubectl rollout status deployment/ingress-nginx-controller -n ingress-nginx --timeout=180s
 kubectl wait --namespace ingress-nginx \
     --for=condition=ready pod \
