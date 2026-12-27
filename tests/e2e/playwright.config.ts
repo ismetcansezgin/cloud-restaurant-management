@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const baseURL =
+  process.env.E2E_K8S_INGRESS_URL ||
   process.env.E2E_BASE_URL ||
   process.env.LIVE_TLS_BASE_URL ||
   "https://localhost";
