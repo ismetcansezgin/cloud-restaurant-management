@@ -1,0 +1,144 @@
+# =============================================================================
+# NGINX Ingress Resources — Strict TLS 1.3 HTTPS + WSS Single-Origin Routing
+# Aligned with docs/api-contract.md (Frozen Day 01), NFR-5, and Day 24 overlay.
+#
+# Cluster TLS 1.3 controller enforcement (applied on Day 25 Kind/Minikube):
+#   kubectl patch configmap ingress-nginx-controller -n ingress-nginx \
+#     --patch-file k8s/overlays/local/ingress-nginx-tls13-patch.yaml
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: restaurant-api-spa-ingress
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: restaurant-ingress
+    app.kubernetes.io/component: ingress
+    app.kubernetes.io/part-of: cloud-restaurant-management
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-next-upstream: "error timeout http_502 http_503 http_504"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - localhost
+      secretName: restaurant-tls-cert
+  rules:
+    - host: localhost
+      http:
+        paths:
+          - path: /api/v1/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: auth-service
+                port:
+                  number: 8001
+          - path: /api/v1/menu
+            pathType: Prefix
+            backend:
+              service:
+                name: menu-stock-service
+                port:
+                  number: 8002
+          - path: /api/v1/tables
+            pathType: Prefix
+            backend:
+              service:
+                name: menu-stock-service
+                port:
+                  number: 8002
+          - path: /api/v1/audit-logs
+            pathType: Prefix
+            backend:
+              service:
+                name: menu-stock-service
+                port:
+                  number: 8002
+          - path: /api/v1/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: order-service
+                port:
+                  number: 8003
+          - path: /api/v1/qr
+            pathType: Prefix
+            backend:
+              service:
+                name: order-service
+                port:
+                  number: 8003
+          - path: /api/v1/bills
+            pathType: Prefix
+            backend:
+              service:
+                name: billing-reports-service
+                port:
+                  number: 8004
+          - path: /api/v1/reports
+            pathType: Prefix
+            backend:
+              service:
+                name: billing-reports-service
+                port:
+                  number: 8004
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: restaurant-ws-ingress
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: restaurant-ws-ingress
+    app.kubernetes.io/component: ingress-ws
+    app.kubernetes.io/part-of: cloud-restaurant-management
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/websocket-services: "realtime-gateway"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - localhost
+      secretName: restaurant-tls-cert
+  rules:
+    - host: localhost
+      http:
+        paths:
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: realtime-gateway
+                port:
+                  number: 8005
