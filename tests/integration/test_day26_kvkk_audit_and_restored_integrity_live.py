@@ -311,6 +311,20 @@ async def test_day26_kvkk_anonymization_audit_export_and_restored_integrity_live
         assert aegean_audit.status_code == 200
         assert not any(item["entity_id"] == temp_user_id for item in aegean_audit.json()["items"])
 
+    # Wait for async stock-worker to persist the stock_ledger row before snapshotting backup
+    conn = await asyncpg.connect(dsn=admin_dsn)
+    try:
+        for _ in range(50):
+            has_ledger = await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM stock_ledger WHERE order_id = $1::uuid)",
+                order_id,
+            )
+            if has_ledger:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        await conn.close()
+
     # 5. Live backup + restore + full referential integrity check across populated tables
     parsed = urlparse(admin_dsn)
     env = os.environ.copy()
