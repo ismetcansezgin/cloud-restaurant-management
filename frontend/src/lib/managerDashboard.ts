@@ -343,6 +343,86 @@ export function computeChartBarPercent(
   return Math.max(2, Math.min(100, Math.round((valueCents / maxCents) * 100)));
 }
 
+export const AUDIT_CSV_HEADERS = [
+  "id",
+  "tenant_id",
+  "user_id",
+  "action",
+  "entity_type",
+  "entity_id",
+  "metadata",
+  "created_at",
+] as const;
+
+export interface AuditLogFilterOptions {
+  action?: string;
+  search?: string;
+}
+
+/**
+ * Filter audit log entries by exact action and case-insensitive substring match across
+ * action, entity type/id, actor id, and formatted metadata (`NFR-11`).
+ */
+export function filterAuditLogEntries(
+  entries: readonly AuditLogEntry[],
+  options: AuditLogFilterOptions = {},
+): AuditLogEntry[] {
+  const action = options.action?.trim().toUpperCase() ?? "";
+  const query = options.search?.trim().toLowerCase() ?? "";
+
+  return entries.filter((entry) => {
+    if (action && entry.action.toUpperCase() !== action) {
+      return false;
+    }
+    if (!query) {
+      return true;
+    }
+    const haystack = [
+      entry.action,
+      entry.entity_type,
+      entry.entity_id ?? "",
+      entry.user_id ?? "public/qr",
+      formatAuditMetadataSummary(entry.metadata, 1000),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/**
+ * Serialize audit log entries into RFC 4180 CSV matching `GET /api/v1/audit-logs?format=csv`.
+ */
+export function buildAuditLogsCsv(entries: readonly AuditLogEntry[]): string {
+  const lines: string[] = [AUDIT_CSV_HEADERS.join(",")];
+  for (const entry of entries) {
+    const metadataJson = JSON.stringify(
+      entry.metadata && typeof entry.metadata === "object"
+        ? entry.metadata
+        : {},
+    );
+    const row = [
+      entry.id,
+      entry.tenant_id,
+      entry.user_id ?? "",
+      entry.action,
+      entry.entity_type,
+      entry.entity_id ?? "",
+      metadataJson,
+      entry.created_at,
+    ];
+    lines.push(row.map((cell) => escapeCsvCell(cell)).join(","));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 /**
  * Format an audit log metadata object into a compact, single-line summary.
  */
