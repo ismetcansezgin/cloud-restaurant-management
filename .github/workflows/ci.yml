@@ -292,13 +292,14 @@ jobs:
         run: node --test tests/e2e/test_login_role_transitions.mjs
 
       - name: Run live Playwright 5-portal E2E regression suite (Day 31)
+        working-directory: tests/e2e
         env:
           E2E_LIVE_STACK: "true"
           LIVE_TLS_BASE_URL: https://localhost
           PLAYWRIGHT_CHANNEL: chrome
         run: |
-          npm --prefix tests/e2e ci
-          npx --prefix tests/e2e playwright test --project=desktop-chromium specs/portals-regression.spec.ts
+          npm ci
+          npx playwright test --project=desktop-chromium specs/portals-regression.spec.ts
 
       - name: Dump Docker Compose logs on failure
         if: failure()
