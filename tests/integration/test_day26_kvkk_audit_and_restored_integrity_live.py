@@ -134,11 +134,21 @@ async def test_day26_kvkk_anonymization_audit_export_and_restored_integrity_live
     table_number = 900 + (uuid4().int % 900)
 
     async with httpx.AsyncClient(base_url=base_url, verify=False, timeout=15.0) as client:
-        bistro_mgr_token = await _login(client, "bistro", "manager@bistro.local", DEMO_PASSWORD)
-        bistro_waiter_token = await _login(client, "bistro", "waiter@bistro.local", DEMO_PASSWORD)
-        bistro_chef_token = await _login(client, "bistro", "chef@bistro.local", DEMO_PASSWORD)
-        bistro_cashier_token = await _login(client, "bistro", "cashier@bistro.local", DEMO_PASSWORD)
-        aegean_mgr_token = await _login(client, "aegean", "manager@aegean.local", DEMO_PASSWORD)
+        bistro_mgr_token = await _login(
+            client, "bistro-istanbul", "manager@bistro.local", DEMO_PASSWORD
+        )
+        bistro_waiter_token = await _login(
+            client, "bistro-istanbul", "waiter@bistro.local", DEMO_PASSWORD
+        )
+        bistro_chef_token = await _login(
+            client, "bistro-istanbul", "chef@bistro.local", DEMO_PASSWORD
+        )
+        bistro_cashier_token = await _login(
+            client, "bistro-istanbul", "cashier@bistro.local", DEMO_PASSWORD
+        )
+        aegean_mgr_token = await _login(
+            client, "aegean-kitchen", "manager@aegean.local", DEMO_PASSWORD
+        )
 
         mgr_headers = {"Authorization": f"Bearer {bistro_mgr_token}"}
         waiter_headers = {"Authorization": f"Bearer {bistro_waiter_token}"}
@@ -220,7 +230,7 @@ async def test_day26_kvkk_anonymization_audit_export_and_restored_integrity_live
         assert usr_resp.status_code == 201, usr_resp.text
         temp_user_id = str(usr_resp.json()["id"])
 
-        await _login(client, "bistro", temp_email, temp_password)
+        await _login(client, "bistro-istanbul", temp_email, temp_password)
 
         anon_resp = await client.delete(f"/api/v1/auth/users/{temp_user_id}", headers=mgr_headers)
         assert anon_resp.status_code == 200, anon_resp.text
@@ -228,7 +238,7 @@ async def test_day26_kvkk_anonymization_audit_export_and_restored_integrity_live
 
         denied = await client.post(
             "/api/v1/auth/login",
-            json={"tenant_slug": "bistro", "email": temp_email, "password": temp_password},
+            json={"tenant_slug": "bistro-istanbul", "email": temp_email, "password": temp_password},
         )
         assert denied.status_code == 401
 
