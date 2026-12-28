@@ -7,6 +7,7 @@ resources:
   - configmap.yaml
   - secret.yaml
   - postgres.yaml
+  - postgres-backup-cronjobs.yaml
   - redis.yaml
   - auth-service.yaml
   - menu-stock-service.yaml
