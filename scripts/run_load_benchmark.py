@@ -364,6 +364,33 @@ async def _profile_hot_queries(conn: Any, sample_tenant_id: UUID) -> list[QueryP
     return results
 
 
+async def _purge_ephemeral_redis_jobs(
+    redis_url: str,
+    tenant_ids: set[str],
+) -> None:
+    """Remove any leftover benchmark jobs from stock queues before deleting ephemeral tenants."""
+    if not tenant_ids:
+        return
+    try:
+        from redis.asyncio import from_url
+    except ImportError:
+        return
+
+    client = from_url(redis_url, decode_responses=True)
+    try:
+        for queue_key in ("queue:stock_deduction", "queue:stock_deduction:dlq"):
+            entries = await client.lrange(queue_key, 0, -1)
+            for raw in entries:
+                try:
+                    payload = json.loads(raw)
+                except Exception:
+                    continue
+                if str(payload.get("tenant_id", "")) in tenant_ids:
+                    await client.lrem(queue_key, 0, raw)
+    finally:
+        await client.aclose()
+
+
 async def run_100_tenant_benchmark(
     *,
     base_url: str,
@@ -372,6 +399,7 @@ async def run_100_tenant_benchmark(
     concurrency: int = 25,
     max_p95_ms: float = 1000.0,
     ws_timeout_seconds: float = 5.0,
+    redis_url: str | None = None,
 ) -> BenchmarkReport:
     """Provision N ephemeral tenants and measure live Order POST -> KDS WSS latency."""
     import asyncpg
@@ -390,6 +418,8 @@ async def run_100_tenant_benchmark(
     dsn = _to_asyncpg_dsn(admin_dsn)
 
     conn = await asyncpg.connect(dsn=dsn, timeout=10.0)
+    tenants: list[_ProvisionedTenant] = []
+    effective_redis_url = redis_url or os.getenv("REDIS_URL")
     try:
         tenants = await _provision_tenants(
             conn,
@@ -497,6 +527,18 @@ async def run_100_tenant_benchmark(
 
         query_profiles = await _profile_hot_queries(conn, tenants[0].tenant_id)
     finally:
+        tenant_ids = [t.tenant_id for t in tenants]
+        if effective_redis_url and tenant_ids:
+            await _purge_ephemeral_redis_jobs(
+                effective_redis_url,
+                {str(tid) for tid in tenant_ids},
+            )
+            # Briefly allow any single in-flight worker pop to settle before deleting tenants.
+            await asyncio.sleep(0.25)
+            await _purge_ephemeral_redis_jobs(
+                effective_redis_url,
+                {str(tid) for tid in tenant_ids},
+            )
         await conn.execute("DELETE FROM tenants WHERE slug LIKE $1", f"{prefix}-%")
         await conn.close()
 
@@ -561,6 +603,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--concurrency", type=int, default=25, help="Concurrent order/WSS wave.")
     parser.add_argument("--max-p95-ms", type=float, default=1000.0, help="NFR-1 p95 limit (ms).")
     parser.add_argument("--report-out", type=Path, default=None, help="Optional Markdown path.")
+    parser.add_argument(
+        "--redis-url",
+        default=os.getenv("REDIS_URL"),
+        help="Optional Redis URL to purge ephemeral stock jobs before tenant cleanup.",
+    )
     return parser.parse_args(argv)
 
 
@@ -576,6 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tenant_count=args.tenants,
             concurrency=args.concurrency,
             max_p95_ms=args.max_p95_ms,
+            redis_url=args.redis_url,
         )
     )
     markdown = report.to_markdown()

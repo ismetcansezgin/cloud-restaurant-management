@@ -93,8 +93,17 @@ async def test_day27_100_tenant_concurrent_load_and_kds_latency_live() -> None:
         tenant_count=100,
         concurrency=25,
         max_p95_ms=1000.0,
+        redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
     )
-    print("\n" + report.to_markdown())
+    summary_md = report.to_markdown()
+    step_summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        def _append_summary() -> None:
+            with Path(step_summary).open("a", encoding="utf-8") as handle:
+                handle.write("\n" + summary_md + "\n")
+
+        await asyncio.to_thread(_append_summary)
+    print("\n" + summary_md)
     assert report.passed is True, report.to_markdown()
     assert report.orders_delivered == 100
     assert report.error_count == 0
