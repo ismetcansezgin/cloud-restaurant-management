@@ -121,10 +121,12 @@ jobs:
           bash -n scripts/k8s_bootstrap_kind.sh
 
       - name: Syntax-check helper Python scripts
-        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py scripts/verify_k8s_rolling_update.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
+        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py scripts/verify_k8s_rolling_update.py scripts/verify_k8s_chaos_failover.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
-      - name: Audit Day 25 Kind bootstrap and rolling-update contracts
-        run: python3 scripts/verify_k8s_rolling_update.py --static-only
+      - name: Audit Day 25 Kind bootstrap, rolling-update, and chaos-failover contracts
+        run: |
+          python3 scripts/verify_k8s_rolling_update.py --static-only
+          python3 scripts/verify_k8s_chaos_failover.py --static-only
 
       - name: Validate Kubernetes base and local overlay manifests with kubectl kustomize and kubeconform (Day 23–24)
         run: |
@@ -311,7 +313,7 @@ jobs:
       - name: Install verifier Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install httpx pyyaml
+          pip install httpx pyyaml websockets
 
       - name: Install Kind CLI (v0.24.0)
         run: |
@@ -329,6 +331,15 @@ jobs:
             --target-image restaurant-menu-stock-service:rolling-v2 \
             --report-out /tmp/k8s-rolling-update-evidence.md
           cat /tmp/k8s-rolling-update-evidence.md
+
+      - name: Execute live Chaos Failover test (order-service & realtime-gateway pod kill, NFR-6)
+        run: |
+          python scripts/verify_k8s_chaos_failover.py \
+            --base-url https://localhost \
+            --namespace restaurant-saas \
+            --max-recovery-seconds 60 \
+            --report-out /tmp/k8s-chaos-failover-evidence.md
+          cat /tmp/k8s-chaos-failover-evidence.md
 
       - name: Dump Kind cluster diagnostics on failure
         if: failure()
