@@ -101,6 +101,13 @@ jobs:
         working-directory: .
         run: python3 scripts/verify_mobile_lan_qr.py --static-only
 
+      - name: Run Playwright E2E spec discovery and Node E2E suites (Day 31)
+        working-directory: .
+        run: |
+          npm --prefix tests/e2e ci
+          npm --prefix tests/e2e run test:e2e:list
+          npm --prefix tests/e2e run test:node
+
   compose-validate:
     name: Docker Compose & Infra Validation
     runs-on: ubuntu-latest
@@ -283,6 +290,16 @@ jobs:
           LIVE_TLS_BASE_URL: https://localhost
           NODE_TLS_REJECT_UNAUTHORIZED: "0"
         run: node --test tests/e2e/test_login_role_transitions.mjs
+
+      - name: Run live Playwright 5-portal E2E regression suite (Day 31)
+        working-directory: tests/e2e
+        env:
+          E2E_LIVE_STACK: "true"
+          LIVE_TLS_BASE_URL: https://localhost
+          PLAYWRIGHT_CHANNEL: chrome
+        run: |
+          npm ci
+          npx playwright test --project=desktop-chromium specs/portals-regression.spec.ts
 
       - name: Dump Docker Compose logs on failure
         if: failure()

@@ -487,7 +487,7 @@ async def create_staff_user(
         metadata={"role": user.role, "email": user.email},
     )
 
-    return StaffUserOut(
+    result = StaffUserOut(
         id=user.id,
         full_name=user.full_name,
         email=user.email,
@@ -495,6 +495,10 @@ async def create_staff_user(
         is_active=user.is_active,
         created_at=user.created_at,
     )
+    await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
+    return result
 
 
 @router.delete(
@@ -545,8 +549,12 @@ async def anonymize_staff_user(
         metadata={"target_role": user.role},
     )
 
-    return StaffAnonymizeResponse(
+    result = StaffAnonymizeResponse(
         id=user.id,
         is_active=False,
         detail="Staff account deactivated and anonymized.",
     )
+    await session.flush()
+    if hasattr(session, "commit"):
+        await session.commit()
+    return result
