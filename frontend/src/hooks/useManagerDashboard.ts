@@ -11,6 +11,7 @@ import {
   PREVIEW_REVENUE_REPORT,
   applyStockUpdateToMenu,
   applyTableStatusToManagerTables,
+  buildAuditLogsCsv,
   buildPreviewTableQrToken,
   getDefaultReportDateRange,
   upsertMenuItem,
@@ -693,9 +694,19 @@ export function useManagerDashboard(): UseManagerDashboardResult {
 
   const exportAuditCsv = useCallback(async () => {
     if (modeRef.current === "preview") {
+      const csvText = buildAuditLogsCsv(auditLogs);
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "audit-logs-preview.csv";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
       showToast({
-        title: "CSV export unavailable in Offline Preview",
-        variant: "info",
+        title: "Preview audit logs exported to CSV",
+        variant: "success",
       });
       return;
     }
@@ -729,7 +740,7 @@ export function useManagerDashboard(): UseManagerDashboardResult {
         setIsExportingCsv(false);
       }
     }
-  }, [auditActionFilter, reportFrom, reportTo, showToast]);
+  }, [auditActionFilter, auditLogs, reportFrom, reportTo, showToast]);
 
   // --- Tab loading & Refresh ---
 
