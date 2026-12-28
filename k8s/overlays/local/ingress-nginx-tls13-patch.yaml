@@ -1,0 +1,14 @@
+# =============================================================================
+# NGINX Ingress Controller Global TLS 1.3 ConfigMap Patch (Day 24–25, NFR-5)
+# Apply to the ingress-nginx controller namespace on Kind/Minikube bootstrap:
+#   kubectl patch configmap ingress-nginx-controller -n ingress-nginx \
+#     --patch-file k8s/overlays/local/ingress-nginx-tls13-patch.yaml
+# =============================================================================
+data:
+  ssl-protocols: "TLSv1.3"
+  use-http2: "true"
+  hsts: "true"
+  hsts-max-age: "31536000"
+  hsts-include-subdomains: "true"
+  server-tokens: "false"
+  proxy-buffering: "off"

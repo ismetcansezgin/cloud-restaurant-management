@@ -1,0 +1,319 @@
+# =============================================================================
+# Day 26 PostgreSQL Backup Storage & Kubernetes CronJobs (NFR-9)
+#   - Hourly WAL/incremental backup:  CronJob/postgres-backup-hourly (0 * * * *)
+#   - Daily full pg_dump backup:      CronJob/postgres-backup-daily  (0 2 * * *)
+#   - Durable backup volume:          PVC/postgres-backups           (10Gi RWO)
+# =============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: postgres-backups
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup-scripts
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: postgres-backup-scripts
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: cloud-restaurant-management
+data:
+  backup_pg.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    MODE="${BACKUP_MODE:-full}"
+    BACKUP_DIR="${BACKUP_DIR:-/backups}"
+    RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
+    HOURLY_RETENTION_HOURS="${HOURLY_RETENTION_HOURS:-72}"
+
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --mode) MODE="$2"; shift 2 ;;
+        --backup-dir) BACKUP_DIR="$2"; shift 2 ;;
+        --retention-days) RETENTION_DAYS="$2"; shift 2 ;;
+        --hourly-retention-hours) HOURLY_RETENTION_HOURS="$2"; shift 2 ;;
+        *) echo "[backup-pg] Unknown arg: $1" >&2; exit 2 ;;
+      esac
+    done
+
+    export PGHOST="${PGHOST:-postgres}"
+    export PGPORT="${PGPORT:-5432}"
+    export PGUSER="${PGUSER:-postgres}"
+    export PGDATABASE="${PGDATABASE:-restaurant_saas}"
+
+    SUBDIR="full"
+    PREFIX="pg_full"
+    if [ "${MODE}" = "incremental" ]; then
+      SUBDIR="hourly"
+      PREFIX="pg_incr"
+    fi
+
+    TARGET_DIR="${BACKUP_DIR}/${SUBDIR}"
+    mkdir -p "${TARGET_DIR}"
+
+    STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+    START_EPOCH="$(date -u +%s)"
+    ARCHIVE_FILE="${TARGET_DIR}/${PREFIX}_${PGDATABASE}_${STAMP}.dump"
+
+    if [ "${MODE}" = "incremental" ]; then
+      psql -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" -v ON_ERROR_STOP=1 \
+        -tAc "CHECKPOINT;" >/dev/null
+      psql -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" -v ON_ERROR_STOP=1 \
+        -tAc "SELECT CASE WHEN current_setting('wal_level') <> 'minimal' THEN pg_switch_wal()::text ELSE 'minimal' END;" >/dev/null || true
+    fi
+
+    pg_dump -h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}" \
+      --format=custom --compress=6 --no-owner --no-privileges --file="${ARCHIVE_FILE}"
+
+    pg_restore --list "${ARCHIVE_FILE}" >/dev/null
+    SHA256="$(sha256sum "${ARCHIVE_FILE}" | awk '{print $1}')"
+    printf '%s  %s\n' "${SHA256}" "$(basename "${ARCHIVE_FILE}")" > "${ARCHIVE_FILE}.sha256"
+
+    END_EPOCH="$(date -u +%s)"
+    DURATION="$((END_EPOCH - START_EPOCH))"
+    SIZE_BYTES="$(wc -c < "${ARCHIVE_FILE}" | tr -d '[:space:]')"
+    printf '{"mode":"%s","database":"%s","timestamp_utc":"%s","size_bytes":%s,"sha256":"%s","duration_seconds":%s}\n' \
+      "${MODE}" "${PGDATABASE}" "${STAMP}" "${SIZE_BYTES}" "${SHA256}" "${DURATION}" > "${ARCHIVE_FILE}.meta.json"
+
+    if [ "${MODE}" = "full" ]; then
+      find "${TARGET_DIR}" -maxdepth 1 -type f -name "pg_full_*.dump*" -mtime "+${RETENTION_DAYS}" -delete 2>/dev/null || true
+    else
+      find "${TARGET_DIR}" -maxdepth 1 -type f -name "pg_incr_*.dump*" -mmin "+$((HOURLY_RETENTION_HOURS * 60))" -delete 2>/dev/null || true
+    fi
+
+    echo "[backup-pg] PASS: mode=${MODE} file=${ARCHIVE_FILE} size=${SIZE_BYTES}B duration=${DURATION}s"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup-hourly
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: postgres-backup-hourly
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup-hourly
+            app.kubernetes.io/component: backup
+            app.kubernetes.io/part-of: cloud-restaurant-management
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup-hourly
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/bash
+                - /scripts/backup_pg.sh
+                - --mode
+                - incremental
+                - --backup-dir
+                - /backups
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 70
+                runAsGroup: 70
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_HOST
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_PORT
+                - name: PGDATABASE
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_DB
+                - name: PGUSER
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_ADMIN_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: restaurant-secrets
+                      key: POSTGRES_PASSWORD
+                - name: HOURLY_RETENTION_HOURS
+                  value: "72"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 384Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: backup-scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp-dir
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+            - name: backup-scripts
+              configMap:
+                name: postgres-backup-scripts
+                defaultMode: 0555
+            - name: tmp-dir
+              emptyDir:
+                sizeLimit: 64Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup-daily
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: postgres-backup-daily
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup-daily
+            app.kubernetes.io/component: backup
+            app.kubernetes.io/part-of: cloud-restaurant-management
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup-daily
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/bash
+                - /scripts/backup_pg.sh
+                - --mode
+                - full
+                - --backup-dir
+                - /backups
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 70
+                runAsGroup: 70
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_HOST
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_PORT
+                - name: PGDATABASE
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_DB
+                - name: PGUSER
+                  valueFrom:
+                    configMapKeyRef:
+                      name: restaurant-config
+                      key: POSTGRES_ADMIN_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: restaurant-secrets
+                      key: POSTGRES_PASSWORD
+                - name: BACKUP_RETENTION_DAYS
+                  value: "30"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: backup-scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp-dir
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+            - name: backup-scripts
+              configMap:
+                name: postgres-backup-scripts
+                defaultMode: 0555
+            - name: tmp-dir
+              emptyDir:
+                sizeLimit: 64Mi

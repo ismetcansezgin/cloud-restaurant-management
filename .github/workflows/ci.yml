@@ -101,6 +101,13 @@ jobs:
         working-directory: .
         run: python3 scripts/verify_mobile_lan_qr.py --static-only
 
+      - name: Run Playwright E2E spec discovery and Node E2E suites (Day 31)
+        working-directory: .
+        run: |
+          npm --prefix tests/e2e ci
+          npm --prefix tests/e2e run test:e2e:list
+          npm --prefix tests/e2e run test:node
+
   compose-validate:
     name: Docker Compose & Infra Validation
     runs-on: ubuntu-latest
@@ -118,9 +125,47 @@ jobs:
           bash -n infra/nginx/15-configure-frontend-mode.sh
           bash -n infra/nginx/generate-certs.sh
           bash -n infra/postgres/init/01_init_app_role.sh
+          bash -n scripts/k8s_bootstrap_kind.sh
+          bash -n scripts/backup_pg.sh
+          bash -n scripts/restore_pg.sh
 
       - name: Syntax-check helper Python scripts
-        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
+        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py scripts/verify_k8s_rolling_update.py scripts/verify_k8s_chaos_failover.py scripts/verify_restored_db_integrity.py scripts/run_load_benchmark.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
+
+      - name: Audit Day 25 Kind bootstrap, rolling-update, and chaos-failover contracts
+        run: |
+          python3 scripts/verify_k8s_rolling_update.py --static-only
+          python3 scripts/verify_k8s_chaos_failover.py --static-only
+          python3 scripts/run_load_benchmark.py --static-only
+
+      - name: Validate Kubernetes base and local overlay manifests with kubectl kustomize and kubeconform (Day 23–24)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /tmp kubeconform
+          base_err=$(mktemp)
+          kubectl kustomize k8s/base/ > /tmp/k8s-base.yaml 2>"${base_err}"
+          if [ -s "${base_err}" ]; then
+            echo "ERROR: kubectl kustomize k8s/base/ emitted warnings:" >&2
+            cat "${base_err}" >&2
+            exit 1
+          fi
+          /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/k8s-base.yaml
+
+          local_err=$(mktemp)
+          kubectl kustomize k8s/overlays/local/ > /tmp/k8s-overlays-local.yaml 2>"${local_err}"
+          if [ -s "${local_err}" ]; then
+            echo "ERROR: kubectl kustomize k8s/overlays/local/ emitted warnings:" >&2
+            cat "${local_err}" >&2
+            exit 1
+          fi
+          /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/k8s-overlays-local.yaml
+          grep -q "kind: Ingress" /tmp/k8s-overlays-local.yaml
+          grep -q "TLSv1.3" /tmp/k8s-overlays-local.yaml
+          grep -q "kind: HorizontalPodAutoscaler" /tmp/k8s-overlays-local.yaml
+          grep -q "kind: PodDisruptionBudget" /tmp/k8s-overlays-local.yaml
+          grep -q "maxUnavailable: 0" /tmp/k8s-overlays-local.yaml
+          echo "k8s/base/ and k8s/overlays/local/ passed kubectl kustomize (zero warnings) and strict Kubernetes 1.30 schema validation."
 
   live-stack-smoke:
     name: Live Docker Compose Stack & Integration Smoke
@@ -246,6 +291,16 @@ jobs:
           NODE_TLS_REJECT_UNAUTHORIZED: "0"
         run: node --test tests/e2e/test_login_role_transitions.mjs
 
+      - name: Run live Playwright 5-portal E2E regression suite (Day 31)
+        working-directory: tests/e2e
+        env:
+          E2E_LIVE_STACK: "true"
+          LIVE_TLS_BASE_URL: https://localhost
+          PLAYWRIGHT_CHANNEL: chrome
+        run: |
+          npm ci
+          npx playwright test --project=desktop-chromium specs/portals-regression.spec.ts
+
       - name: Dump Docker Compose logs on failure
         if: failure()
         run: |
@@ -255,3 +310,63 @@ jobs:
       - name: Tear down Docker Compose stack
         if: always()
         run: docker compose down -v --remove-orphans
+
+  k8s-kind-rolling-update:
+    name: Kubernetes Kind Deploy & Zero-Downtime Rolling Update
+    runs-on: ubuntu-latest
+    needs:
+      - backend-lint
+      - backend-unit
+      - compose-validate
+    timeout-minutes: 18
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install verifier Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx pyyaml websockets
+
+      - name: Install Kind CLI (v0.24.0)
+        run: |
+          curl -fsSLo /tmp/kind https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          kind version
+
+      - name: Bootstrap Kind cluster, Ingress TLS 1.3, metrics-server, and deploy k8s/overlays/local/
+        run: bash scripts/k8s_bootstrap_kind.sh
+
+      - name: Execute live zero-downtime kubectl set image rolling update (NFR-13)
+        run: |
+          python scripts/verify_k8s_rolling_update.py \
+            --base-url https://localhost \
+            --target-image restaurant-menu-stock-service:rolling-v2 \
+            --report-out /tmp/k8s-rolling-update-evidence.md
+          cat /tmp/k8s-rolling-update-evidence.md
+
+      - name: Execute live Chaos Failover test (order-service & realtime-gateway pod kill, NFR-6)
+        run: |
+          python scripts/verify_k8s_chaos_failover.py \
+            --base-url https://localhost \
+            --namespace restaurant-saas \
+            --max-recovery-seconds 60 \
+            --report-out /tmp/k8s-chaos-failover-evidence.md
+          cat /tmp/k8s-chaos-failover-evidence.md
+
+      - name: Dump Kind cluster diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get all,ingress,hpa,pdb,events -n restaurant-saas --sort-by='.lastTimestamp' || true
+          kubectl describe pods -n restaurant-saas || true
+
+      - name: Tear down Kind cluster
+        if: always()
+        run: kind delete cluster --name restaurant-saas || true

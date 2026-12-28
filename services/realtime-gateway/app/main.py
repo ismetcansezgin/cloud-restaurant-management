@@ -27,7 +27,7 @@ from .auth import (
     revalidate_active_session,
 )
 from .config import RealtimeGatewaySettings
-from .hub import ClientConnection, TenantRoomHub, utc_now_z
+from .hub import WS_CLOSE_GOING_AWAY, ClientConnection, TenantRoomHub, utc_now_z
 
 SERVICE_NAME = "realtime-gateway"
 
@@ -41,6 +41,7 @@ __all__ = [
     "ROLE_ALLOWED_EVENTS",
     "SERVICE_NAME",
     "WS_CLOSE_FORBIDDEN_CHANNEL",
+    "WS_CLOSE_GOING_AWAY",
     "WS_CLOSE_UNAUTHORIZED",
     "_extract_token",
     "_parse_channels",
@@ -91,7 +92,10 @@ def create_app(
             yield
         finally:
             application.state.is_shutting_down = True
-            await hub.stop()
+            await hub.stop(
+                close_timeout=cfg.ws_close_timeout_seconds,
+                drain_timeout=cfg.ws_shutdown_drain_seconds,
+            )
             if owns_redis and application.state.redis is not None:
                 await close_redis(application.state.redis)
             logger.info("service_stopped")
@@ -153,6 +157,16 @@ def create_app(
 
     @application.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
+        active_hub = getattr(application.state, "hub", None)
+        if getattr(application.state, "is_shutting_down", False) or (
+            active_hub is not None and active_hub.is_draining
+        ):
+            await websocket.close(
+                code=WS_CLOSE_GOING_AWAY,
+                reason="Server shutting down",
+            )
+            return
+
         ctx, close_code, close_reason = await authenticate_websocket(
             websocket,
             cfg,

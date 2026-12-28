@@ -1,0 +1,99 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate-seed
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: db-migrate-seed
+    app.kubernetes.io/component: database-bootstrap
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-migrate-seed
+        app.kubernetes.io/component: database-bootstrap
+        app.kubernetes.io/part-of: cloud-restaurant-management
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-migrate-seed
+          image: restaurant-db-migrator:dev
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - /app/scripts/run_db_bootstrap.py
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: restaurant-config
+                  key: APP_ENV
+                  optional: true
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: restaurant-config
+                  key: LOG_LEVEL
+                  optional: true
+            - name: RUN_DEMO_SEED
+              valueFrom:
+                configMapKeyRef:
+                  name: restaurant-config
+                  key: RUN_DEMO_SEED
+                  optional: true
+            - name: ALLOW_PRODUCTION_SEED
+              valueFrom:
+                configMapKeyRef:
+                  name: restaurant-config
+                  key: ALLOW_PRODUCTION_SEED
+                  optional: true
+            - name: DB_WAIT_TIMEOUT_SECONDS
+              value: "120"
+            - name: DB_WAIT_INTERVAL_SECONDS
+              value: "2"
+            - name: DATABASE_ADMIN_URL
+              valueFrom:
+                secretKeyRef:
+                  name: restaurant-secrets
+                  key: DATABASE_ADMIN_URL
+            - name: SEED_DEFAULT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: restaurant-secrets
+                  key: SEED_DEFAULT_PASSWORD
+                  optional: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi

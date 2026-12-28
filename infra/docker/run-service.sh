@@ -64,11 +64,13 @@ if [ "${ENV_NAME}" = "development" ] && [ "${UVICORN_RELOAD:-false}" = "true" ];
 fi
 
 WORKERS="${UVICORN_WORKERS:-1}"
-echo "[run-service] Starting ${MODULE} on ${HOST}:${PORT} (workers=${WORKERS}, env=${ENV_NAME})..."
+GRACEFUL_TIMEOUT="${UVICORN_GRACEFUL_SHUTDOWN_TIMEOUT:-25}"
+echo "[run-service] Starting ${MODULE} on ${HOST}:${PORT} (workers=${WORKERS}, graceful_timeout=${GRACEFUL_TIMEOUT}s, env=${ENV_NAME})..."
 exec uvicorn "${MODULE}" \
     --host "${HOST}" \
     --port "${PORT}" \
     --workers "${WORKERS}" \
+    --timeout-graceful-shutdown "${GRACEFUL_TIMEOUT}" \
     --log-level "${LOG_LVL}" \
     --proxy-headers \
     --forwarded-allow-ips="*"

@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui";
 import {
   AUDIT_ACTION_OPTIONS,
   computeChartBarPercent,
+  filterAuditLogEntries,
   formatAuditMetadataSummary,
   formatManagerMoney,
   parseMoneyCents,
@@ -56,6 +58,13 @@ export function ManagerRevenueAuditTab({
   onApplyFilters,
   onExportCsv,
 }: ManagerRevenueAuditTabProps) {
+  const [auditSearch, setAuditSearch] = useState("");
+  const visibleAuditLogs = filterAuditLogEntries(auditLogs, {
+    search: auditSearch,
+  });
+  const hasActiveAuditFilters =
+    Boolean(auditActionFilter) || Boolean(auditSearch.trim());
+
   const maxDailyCents = revenueReport
     ? Math.max(
         0,
@@ -375,13 +384,36 @@ export function ManagerRevenueAuditTab({
             <h3 className="text-sm font-bold text-ink-primary">
               Compliance Audit Logs
             </h3>
+            <span data-testid="manager-audit-retention-badge">
+              <Badge variant="brand" size="sm">
+                12-Month Retention (NFR-11)
+              </Badge>
+            </span>
             <Badge variant="neutral" size="sm">
               Total: {auditTotal}
             </Badge>
+            {auditLogs.length > 0 && (
+              <span
+                data-testid="manager-audit-showing"
+                className="text-[11px] text-ink-secondary"
+              >
+                Showing {visibleAuditLogs.length} of {auditLogs.length}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              data-testid="manager-audit-search"
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              placeholder="Search entity, actor, metadata..."
+              aria-label="Search audit logs"
+              className="w-56 rounded-lg border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none"
+            />
             <select
+              data-testid="manager-audit-action-filter"
               value={auditActionFilter}
               aria-label="Filter audit logs by action"
               onChange={(e) => {
@@ -398,8 +430,25 @@ export function ManagerRevenueAuditTab({
                 </option>
               ))}
             </select>
+            {hasActiveAuditFilters && (
+              <button
+                type="button"
+                data-testid="manager-audit-clear-filters"
+                onClick={() => {
+                  setAuditSearch("");
+                  if (auditActionFilter) {
+                    onActionFilterChange("");
+                    void onApplyFilters({ action: "" });
+                  }
+                }}
+                className="rounded-lg border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-semibold text-ink-secondary hover:text-ink-primary"
+              >
+                Clear Filters
+              </button>
+            )}
             <button
               type="button"
+              data-testid="manager-audit-export-csv"
               disabled={isExportingCsv}
               onClick={() => void onExportCsv()}
               className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-surface-muted disabled:opacity-60"
@@ -417,10 +466,10 @@ export function ManagerRevenueAuditTab({
             message={auditError}
             onRetry={() => void onApplyFilters()}
           />
-        ) : auditLogs.length === 0 ? (
+        ) : visibleAuditLogs.length === 0 ? (
           <EmptyState
             title="No audit events found"
-            description="Try expanding the date range or selecting All Actions."
+            description="Try expanding the date range, clearing search text, or selecting All Actions."
           />
         ) : (
           <div className="overflow-x-auto rounded-xl border border-line-subtle">
@@ -435,7 +484,7 @@ export function ManagerRevenueAuditTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-subtle bg-surface-elevated">
-                {auditLogs.map((entry) => {
+                {visibleAuditLogs.map((entry) => {
                   const tsLabel = Number.isFinite(Date.parse(entry.created_at))
                     ? new Date(entry.created_at).toLocaleString([], {
                         month: "short",

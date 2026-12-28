@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/component: backend-api
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: auth-service
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: restaurant-saas
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/component: backend-api
+    app.kubernetes.io/part-of: cloud-restaurant-management
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: auth-service
+        app.kubernetes.io/component: backend-api
+        app.kubernetes.io/part-of: cloud-restaurant-management
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: auth-service
+          image: restaurant-auth-service:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8001
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop:
+                - ALL
+          envFrom:
+            - configMapRef:
+                name: restaurant-config
+          env:
+            - name: SERVICE_PORT
+              value: "8001"
+            - name: AUTH_SERVICE_PORT
+              value: "8001"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: restaurant-secrets
+                  key: DATABASE_URL
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: restaurant-secrets
+                  key: JWT_SECRET_KEY
+            - name: QR_TOKEN_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: restaurant-secrets
+                  key: QR_TOKEN_SECRET_KEY
+          readinessProbe:
+            httpGet:
+              path: /api/v1/auth/readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/auth/healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi

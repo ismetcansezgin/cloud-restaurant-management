@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: restaurant-saas
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - postgres.yaml
+  - postgres-backup-cronjobs.yaml
+  - redis.yaml
+  - auth-service.yaml
+  - menu-stock-service.yaml
+  - order-service.yaml
+  - billing-reports-service.yaml
+  - realtime-gateway.yaml
+  - stock-worker.yaml
+  - frontend.yaml
