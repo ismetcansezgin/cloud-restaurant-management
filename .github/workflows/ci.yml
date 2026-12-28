@@ -123,12 +123,13 @@ jobs:
           bash -n scripts/restore_pg.sh
 
       - name: Syntax-check helper Python scripts
-        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py scripts/verify_k8s_rolling_update.py scripts/verify_k8s_chaos_failover.py scripts/verify_restored_db_integrity.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
+        run: python3 -m py_compile scripts/seed.py scripts/verify_nginx_routing.py scripts/verify_viewport_css.py scripts/verify_kds_audio_alerts.py scripts/verify_mobile_lan_qr.py scripts/verify_manager_revenue_sql.py scripts/verify_k8s_rolling_update.py scripts/verify_k8s_chaos_failover.py scripts/verify_restored_db_integrity.py scripts/run_load_benchmark.py infra/docker/placeholder_service.py infra/docker/worker_healthcheck.py
 
       - name: Audit Day 25 Kind bootstrap, rolling-update, and chaos-failover contracts
         run: |
           python3 scripts/verify_k8s_rolling_update.py --static-only
           python3 scripts/verify_k8s_chaos_failover.py --static-only
+          python3 scripts/run_load_benchmark.py --static-only
 
       - name: Validate Kubernetes base and local overlay manifests with kubectl kustomize and kubeconform (Day 23–24)
         run: |
