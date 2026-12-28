@@ -179,7 +179,7 @@ async def test_day26_kvkk_anonymization_audit_export_and_restored_integrity_live
         menu_item_id = str(in_stock["id"])
 
         # 2. Submit order with Idempotency-Key, replay key, advance to delivered, close bill
-        idem_key = f"day26-integrity-{suffix}"
+        idem_key = str(uuid4())
         order_payload = {
             "table_id": table_id,
             "items": [{"menu_item_id": menu_item_id, "quantity": 1}],
