@@ -71,3 +71,29 @@ test("waiter sees seeded E2E table", async ({ openRolePage, seedTables }) => {
 ```
 
 `specs/fixtures.spec.ts` covers both offline mocked contract checks (all 4 staff roles via session injection + UI login flow) and an opt-in live-stack test gated by `E2E_LIVE_STACK=true` / `LIVE_TLS_BASE_URL`.
+
+## Kubernetes Ingress Frontend Smoke Check (Day 25)
+
+Verify the deployed Kubernetes Ingress endpoint (SPA fallback, `/assets/*` caching, missing-asset 404, security headers, `/healthz`, `/readyz`, backend service health routes, TLS handshake, and all 4 authenticated portals):
+
+### Playwright Spec (`specs/k8s-ingress-smoke.spec.ts`)
+```bash
+cd tests/e2e
+E2E_K8S_INGRESS_URL=https://localhost E2E_K8S_INGRESS=true npm run test:e2e:k8s
+```
+
+### Zero-Dependency CLI Smoke Runner (`scripts/k8s-ingress-smoke.mjs`)
+```bash
+cd tests/e2e
+npm run smoke:k8s -- --url https://localhost --allow-insecure
+```
+
+Environment variables:
+- `E2E_K8S_INGRESS_URL` — target Kubernetes Ingress origin (takes precedence over `E2E_BASE_URL` and `LIVE_TLS_BASE_URL`).
+- `E2E_K8S_INGRESS` — set to `true` to enable live Ingress probes, security-header assertions, and authenticated 4-role portal checks.
+
+CLI flags for `scripts/k8s-ingress-smoke.mjs`:
+- `--url <origin>` — target Ingress URL (defaults to `E2E_K8S_INGRESS_URL` / `E2E_BASE_URL` / `LIVE_TLS_BASE_URL` / `https://localhost`).
+- `--allow-insecure` — accept self-signed local Kind/Minikube TLS certificates.
+- `--skip-api` — skip the 5 backend `/api/v1/*/healthz` and `/ws/healthz` probes (frontend-only check).
+- `--json` — print machine-readable JSON results.

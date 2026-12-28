@@ -83,3 +83,30 @@ export const E2E_PORTAL_ROUTES = [
   "/cashier",
   "/manager",
 ] as const;
+
+export const E2E_K8S_INGRESS_URL = (
+  process.env.E2E_K8S_INGRESS_URL ||
+  process.env.E2E_BASE_URL ||
+  process.env.LIVE_TLS_BASE_URL ||
+  "https://localhost"
+).replace(/\/+$/, "");
+
+export const E2E_K8S_INGRESS_ENABLED =
+  process.env.E2E_K8S_INGRESS === "true" ||
+  Boolean(process.env.E2E_K8S_INGRESS_URL?.trim());
+
+export const E2E_K8S_INGRESS_HEALTH_PATHS = [
+  "/healthz",
+  "/readyz",
+  "/api/v1/auth/healthz",
+  "/api/v1/menu/healthz",
+  "/api/v1/orders/healthz",
+  "/api/v1/bills/healthz",
+  "/ws/healthz",
+] as const;
+
+export const E2E_SECURITY_HEADERS = {
+  contentTypeOptions: "nosniff",
+  frameOptions: "SAMEORIGIN",
+  referrerPolicy: "strict-origin-when-cross-origin",
+} as const;
