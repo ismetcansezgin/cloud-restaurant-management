@@ -282,7 +282,7 @@ test.describe("Day 31 Live Full-Stack 5-Portal Walkthrough", () => {
     await injectSessionIntoContext(mgrCtx, mgrSession);
     await mgrPage.goto("/manager", { waitUntil: "domcontentloaded" });
     await expect(mgrPage.getByTestId("manager-tabs")).toBeVisible();
-    await mgrPage.getByRole("button", { name: /revenue|audit/i }).first().click();
+    await mgrPage.locator('[data-tab="reports"]').click();
     await expect(mgrPage.getByTestId("manager-audit-retention-badge")).toBeVisible();
     await expect(mgrPage.getByTestId("manager-audit-search")).toBeVisible();
     await expect(mgrPage.getByTestId("manager-audit-action-filter")).toBeVisible();
