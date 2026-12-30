@@ -302,15 +302,15 @@ async def test_live_wss_origin_client_id_superseding_and_logout_ping_revocation(
                 pong_msg = json.loads(await asyncio.wait_for(ws_sibling.recv(), timeout=5.0))
                 assert pong_msg["type"] == "pong"
 
-                # 3. Logout revokes JWT JTI -> active sockets close with 4401 on next ping
+                # 3. Logout revokes JWT JTI -> active sockets close proactively with 4401
                 logout_res = await client.post(
                     f"{live_tls_base_url}/api/v1/auth/logout",
                     headers={"Authorization": f"Bearer {waiter_tok}"},
                 )
                 assert logout_res.status_code == 204
 
-                await ws_new.send(json.dumps({"type": "ping"}))
                 with pytest.raises(ConnectionClosed):
+                    await ws_new.send(json.dumps({"type": "ping"}))
                     deadline = time.perf_counter() + 5.0
                     while time.perf_counter() < deadline:
                         await asyncio.wait_for(ws_new.recv(), timeout=1.0)
