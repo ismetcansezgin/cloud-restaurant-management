@@ -27,8 +27,17 @@ export function PrintableQrModal({
   onRotate,
 }: PrintableQrModalProps) {
   const [copied, setCopied] = useState(false);
+  const [customOrigin, setCustomOrigin] = useState<string>(() =>
+    typeof window !== "undefined" ? window.location.origin : "https://localhost",
+  );
 
-  const fullUrl = qrToken ? buildFullQrUrl(qrToken.qr_path) : "";
+  const effectiveOrigin = customOrigin.trim() || (
+    typeof window !== "undefined" ? window.location.origin : "https://localhost"
+  );
+  const isLocalhostOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+    effectiveOrigin,
+  );
+  const fullUrl = qrToken ? buildFullQrUrl(qrToken.qr_path, effectiveOrigin) : "";
 
   const matrix = useMemo(() => {
     if (!fullUrl) return null;
@@ -105,6 +114,14 @@ export function PrintableQrModal({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={fullUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border border-line-subtle bg-surface-elevated px-3 py-2 text-xs font-semibold text-ink-primary hover:bg-surface-muted"
+            >
+              Open Menu
+            </a>
             <button
               type="button"
               onClick={() => void handleCopyUrl()}
@@ -141,13 +158,13 @@ export function PrintableQrModal({
               data-testid="table-qr-svg"
               xmlns="http://www.w3.org/2000/svg"
               viewBox={`0 0 ${gridSize} ${gridSize}`}
-              className="h-56 w-56 sm:h-64 sm:w-64"
+              className="h-72 w-72 sm:h-80 sm:w-80"
               shapeRendering="crispEdges"
               role="img"
               aria-label={`QR code for ${qrToken.table_name}`}
             >
               <rect width={gridSize} height={gridSize} fill="#ffffff" />
-              <path d={pathData} fill="#0f172a" />
+              <path d={pathData} fill="#000000" />
             </svg>
           ) : (
             <p className="p-8 text-xs text-red-700">
@@ -176,9 +193,33 @@ export function PrintableQrModal({
           </Badge>
         </div>
 
-        <div className="w-full rounded-lg border border-line-subtle bg-surface-muted/60 px-3 py-2 text-left text-[11px] text-ink-secondary">
-          <p className="font-semibold text-ink-primary">Table Order Link</p>
-          <p className="mt-0.5 break-all font-mono">{fullUrl}</p>
+        <div className="w-full space-y-2 rounded-lg border border-line-subtle bg-surface-muted/60 px-3 py-2 text-left text-[11px] text-ink-secondary">
+          <div className="space-y-1">
+            <label
+              htmlFor="qr-base-url-input"
+              className="block font-semibold text-ink-primary"
+            >
+              QR Base URL (for phone scanning)
+            </label>
+            <input
+              id="qr-base-url-input"
+              type="text"
+              value={customOrigin}
+              onChange={(e) => setCustomOrigin(e.target.value)}
+              placeholder="https://192.168.1.11"
+              className="w-full rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 font-mono text-[11px] text-ink-primary focus:border-brand-primary focus:outline-none"
+            />
+            {isLocalhostOrigin && (
+              <p className="font-medium text-amber-700 dark:text-amber-300">
+                Phones cannot reach <code>localhost</code>. Open Manager via your
+                LAN IP or enter it above (e.g. <code>https://192.168.1.11</code>).
+              </p>
+            )}
+          </div>
+          <div>
+            <p className="font-semibold text-ink-primary">Table Order Link</p>
+            <p className="mt-0.5 break-all font-mono">{fullUrl}</p>
+          </div>
         </div>
       </div>
     </Modal>
