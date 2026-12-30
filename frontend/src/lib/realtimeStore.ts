@@ -86,7 +86,7 @@ export function getShellNavLinks(
 ): ShellNavLink[] {
   const qrLink: ShellNavLink = {
     to: "/qr/demo-token",
-    label: "QR Menu",
+    label: "QR Demo",
     shortLabel: "QR",
   };
 

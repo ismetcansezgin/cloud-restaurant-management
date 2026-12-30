@@ -298,11 +298,15 @@ function placeFunctionPatterns(
     if (!reserved[i][6]) setModule(i, 6, dark);
   }
 
-  // Alignment patterns (skip corners overlapping finders).
+  // Alignment patterns (skip only the 3 corners overlapping finder patterns).
   const coords = ALIGNMENT_PATTERNS[version];
   for (const rCenter of coords) {
     for (const cCenter of coords) {
-      if (reserved[rCenter][cCenter]) continue;
+      const overlapsFinder =
+        (rCenter === 6 && cCenter === 6) ||
+        (rCenter === 6 && cCenter === size - 7) ||
+        (rCenter === size - 7 && cCenter === 6);
+      if (overlapsFinder) continue;
       for (let dy = -2; dy <= 2; dy += 1) {
         for (let dx = -2; dx <= 2; dx += 1) {
           const dist = Math.max(Math.abs(dy), Math.abs(dx));
@@ -400,21 +404,24 @@ function applyFormatBits(modules: boolean[][], maskIndex: number): void {
 
   const getBit = (i: number): boolean => ((bits >>> i) & 1) === 1;
 
+  // ISO/IEC 18004 Figure 25 — Copy 1 around top-left finder (bit 14 = MSB, bit 0 = LSB).
   for (let i = 0; i <= 5; i += 1) {
-    modules[8][i] = getBit(i);
+    modules[8][i] = getBit(14 - i);
   }
-  modules[8][7] = getBit(6);
+  modules[8][7] = getBit(8);
   modules[8][8] = getBit(7);
-  modules[7][8] = getBit(8);
-  for (let i = 9; i < 15; i += 1) {
-    modules[14 - i][8] = getBit(i);
+  modules[7][8] = getBit(6);
+  for (let i = 0; i <= 5; i += 1) {
+    modules[5 - i][8] = getBit(5 - i);
   }
 
-  for (let i = 0; i < 8; i += 1) {
-    modules[size - 1 - i][8] = getBit(i);
+  // Copy 2 — bottom-left column (7 bits, preserving dark module at size - 8)
+  // and top-right row (8 bits).
+  for (let i = 0; i < 7; i += 1) {
+    modules[size - 1 - i][8] = getBit(14 - i);
   }
-  for (let i = 8; i < 15; i += 1) {
-    modules[8][size - 15 + i] = getBit(i);
+  for (let i = 0; i < 8; i += 1) {
+    modules[8][size - 8 + i] = getBit(7 - i);
   }
 }
 
@@ -586,7 +593,7 @@ export function renderQrCodeSvgString(
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${gridSize} ${totalHeight}" width="${gridSize * pixelScale}" height="${totalHeight * pixelScale}" shape-rendering="crispEdges">`,
     `<rect width="${gridSize}" height="${totalHeight}" fill="#ffffff"/>`,
-    `<path d="${pathData}" fill="#0f172a"/>`,
+    `<path d="${pathData}" fill="#000000"/>`,
     ...captionLines,
     `</svg>`,
   ].join("");
