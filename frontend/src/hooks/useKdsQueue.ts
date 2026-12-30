@@ -19,6 +19,7 @@ import type {
   KdsOrderDto,
   NewOrderEvent,
   OrderCancelledEvent,
+  OrderPreparingEvent,
   OrderReadyEvent,
 } from "@/types/api";
 
@@ -221,6 +222,16 @@ export function useKdsQueue(
       },
     );
 
+    const unsubOrderPreparing = realtime.subscribe(
+      "order_preparing",
+      (event: OrderPreparingEvent) => {
+        setOrders((prev) =>
+          updateKdsOrderStatus(prev, event.order_id, "preparing"),
+        );
+        setLastSyncedAt(event.timestamp || new Date().toISOString());
+      },
+    );
+
     const unsubOrderReady = realtime.subscribe(
       "order_ready",
       (event: OrderReadyEvent) => {
@@ -236,20 +247,16 @@ export function useKdsQueue(
         setOrders((prev) => applyKdsOrderCancelledEvent(prev, event));
         setLastSyncedAt(event.timestamp || new Date().toISOString());
         onOrderRemovedRef.current?.(event.order_id);
-        showToast({
-          title: `Table ${event.table_number} order cancelled`,
-          description: event.reason || "Ticket removed from kitchen queue.",
-          variant: "warning",
-        });
       },
     );
 
     return () => {
       unsubNewOrder();
+      unsubOrderPreparing();
       unsubOrderReady();
       unsubOrderCancelled();
     };
-  }, [mode, realtime, showToast]);
+  }, [mode, realtime]);
 
   const startPreparing = useCallback(
     async (order: KdsOrderDto) => {

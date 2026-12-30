@@ -123,6 +123,17 @@ def build_canonical_event(
             ],
             "created_at": ts,
         }
+    if event_name == "order_preparing":
+        return {
+            "event": "order_preparing",
+            "tenant_id": tid,
+            "order_id": oid,
+            "table_id": tbid,
+            "table_number": table_number,
+            "table_name": table_name,
+            "status": status or "preparing",
+            "timestamp": ts,
+        }
     if event_name == "order_ready":
         return {
             "event": "order_ready",

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 STOCK_DEDUCTION_QUEUE = "queue:stock_deduction"
 STOCK_DEDUCTION_DLQ = "queue:stock_deduction:dlq"
+SESSION_REVOKED_CHANNEL = "control:session_revoked"
 
 
 def kds_channel(tenant_id: UUID | str) -> str:
@@ -35,6 +36,11 @@ def menu_cache_key(tenant_id: UUID | str) -> str:
 def revoked_jti_key(jti: str) -> str:
     """Return the Redis key marking a revoked JWT identifier."""
     return f"revoked_jti:{jti}"
+
+
+def user_revoked_after_key(user_id: UUID | str) -> str:
+    """Return the Redis key storing the UTC epoch cutoff revoking all prior user JWTs."""
+    return f"user_revoked_after:{user_id}"
 
 
 def _json_default(value: Any) -> str:
@@ -172,3 +178,50 @@ async def claim_jti_revocation(client: Redis, jti: str, ttl_seconds: int) -> boo
 async def is_jti_revoked(client: Redis, jti: str) -> bool:
     """Return True if a JWT identifier has been explicitly revoked."""
     return bool(await client.exists(revoked_jti_key(jti)))
+
+
+async def revoke_user_sessions(
+    client: Redis,
+    user_id: UUID | str,
+    ttl_seconds: int,
+    *,
+    revoked_at: int | None = None,
+) -> int:
+    """Record a UTC epoch cutoff invalidating all tokens issued at or before that second."""
+    cutoff = int(datetime.now(UTC).timestamp()) if revoked_at is None else int(revoked_at)
+    if ttl_seconds > 0:
+        await client.set(user_revoked_after_key(user_id), str(cutoff), ex=ttl_seconds)
+    return cutoff
+
+
+async def get_user_revoked_after(client: Redis, user_id: UUID | str) -> int | None:
+    """Return the UTC epoch cutoff for a user's revoked sessions, or None if unset."""
+    get_fn = getattr(client, "get", None)
+    if not callable(get_fn):
+        return None
+    raw = await get_fn(user_revoked_after_key(user_id))
+    if raw is None:
+        return None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="ignore")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+async def publish_session_revocation(
+    client: Redis,
+    *,
+    jti: str | None = None,
+    user_id: UUID | str | None = None,
+    revoked_after: int | None = None,
+) -> int:
+    """Publish a control event instructing realtime-gateway pods to close revoked sockets."""
+    payload = {
+        "type": "session_revoked",
+        "jti": jti,
+        "user_id": str(user_id) if user_id is not None else None,
+        "revoked_after": revoked_after,
+    }
+    return await publish_event(client, SESSION_REVOKED_CHANNEL, payload)

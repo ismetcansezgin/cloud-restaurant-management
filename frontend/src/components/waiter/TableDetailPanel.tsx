@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { TableStatusBadge } from "@/components/TableStatusBadge";
 import { Badge, EmptyState } from "@/components/ui";
 import {
@@ -13,10 +14,16 @@ export interface TableDetailPanelProps {
   isBillLoading?: boolean;
   isUpdatingStatus?: boolean;
   deliveringOrderId?: string | null;
+  cancellingOrderId?: string | null;
   isPreviewMode?: boolean;
   onChangeStatus?: (table: TablePlanItem, nextStatus: TableStatus) => void;
   onRefreshBill?: () => void;
   onMarkDelivered?: (orderId: string, tableId: string) => void;
+  onCancelOrder?: (
+    orderId: string,
+    tableId: string,
+    reason: string,
+  ) => Promise<boolean> | void;
   onOpenOrderDrawer?: (table: TablePlanItem) => void;
 }
 
@@ -36,12 +43,18 @@ export function TableDetailPanel({
   isBillLoading = false,
   isUpdatingStatus = false,
   deliveringOrderId = null,
+  cancellingOrderId = null,
   isPreviewMode = false,
   onChangeStatus,
   onRefreshBill,
   onMarkDelivered,
+  onCancelOrder,
   onOpenOrderDrawer,
 }: TableDetailPanelProps) {
+  const [cancellingDraftId, setCancellingDraftId] = useState<string | null>(
+    null,
+  );
+  const [cancelReason, setCancelReason] = useState("");
   if (!table) {
     return (
       <aside
@@ -58,6 +71,10 @@ export function TableDetailPanel({
 
   const readyOrders =
     billPreview?.orders.filter((order) => order.status === "ready") ?? [];
+  const cancellableOrders =
+    billPreview?.orders.filter(
+      (order) => order.status === "pending" || order.status === "preparing",
+    ) ?? [];
   const summaryTotal =
     billPreview && billPreview.orders.length > 0
       ? formatTableCurrency(billPreview.grand_total, billPreview.currency)
@@ -179,6 +196,92 @@ export function TableDetailPanel({
         </div>
       )}
 
+      {cancellableOrders.length > 0 && onCancelOrder && (
+        <div className="space-y-2 rounded-lg border border-line-subtle bg-surface-muted/60 p-3">
+          <p className="text-xs font-bold text-ink-primary">
+            Active Kitchen Orders ({cancellableOrders.length})
+          </p>
+          {cancellableOrders.map((order) => {
+            const isDrafting = cancellingDraftId === order.order_id;
+            const isCancelling = cancellingOrderId === order.order_id;
+            return (
+              <div
+                key={order.order_id}
+                className="space-y-2 rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-ink-primary">
+                      #{order.order_id.slice(0, 8)} · {order.source.toUpperCase()}
+                    </p>
+                    <p className="text-[11px] capitalize text-ink-secondary">
+                      {order.status}
+                    </p>
+                  </div>
+                  {!isDrafting && (
+                    <button
+                      type="button"
+                      data-testid="waiter-cancel-order-btn"
+                      disabled={isCancelling}
+                      onClick={() => {
+                        setCancellingDraftId(order.order_id);
+                        setCancelReason("");
+                      }}
+                      className="min-h-[32px] rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                    >
+                      Cancel Order
+                    </button>
+                  )}
+                </div>
+                {isDrafting && (
+                  <div className="space-y-2 border-t border-line-subtle pt-2">
+                    <input
+                      type="text"
+                      value={cancelReason}
+                      onChange={(e) => setCancelReason(e.target.value)}
+                      placeholder="Cancellation reason..."
+                      maxLength={250}
+                      className="w-full rounded-md border border-line-subtle bg-surface-base px-2.5 py-1.5 text-xs text-ink-primary"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isCancelling || !cancelReason.trim()}
+                        onClick={async () => {
+                          const ok = await onCancelOrder(
+                            order.order_id,
+                            table.id,
+                            cancelReason,
+                          );
+                          if (ok !== false) {
+                            setCancellingDraftId(null);
+                            setCancelReason("");
+                          }
+                        }}
+                        className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                      >
+                        {isCancelling ? "Cancelling..." : "Confirm Cancel"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isCancelling}
+                        onClick={() => {
+                          setCancellingDraftId(null);
+                          setCancelReason("");
+                        }}
+                        className="rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1 text-xs font-semibold text-ink-primary hover:bg-surface-base"
+                      >
+                        Keep Order
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div className="border-t border-line-subtle pt-3">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -217,7 +320,7 @@ export function TableDetailPanel({
               </Badge>
               {billPreview.blocking_orders.length > 0 ? (
                 <Badge variant="warning" size="sm">
-                  {billPreview.blocking_orders.length} preparing
+                  {billPreview.blocking_orders.length} in kitchen
                 </Badge>
               ) : (
                 <Badge variant="success" size="sm">
@@ -229,7 +332,7 @@ export function TableDetailPanel({
             <ul className="max-h-48 divide-y divide-line-subtle overflow-y-auto rounded-lg border border-line-subtle bg-surface-muted/50 px-3">
               {billPreview.items.map((item) => (
                 <li
-                  key={item.menu_item_id}
+                  key={`${item.menu_item_id}-${item.unit_price}`}
                   className="flex items-center justify-between gap-2 py-2 text-xs"
                 >
                   <span className="min-w-0 truncate text-ink-primary">
@@ -283,7 +386,7 @@ export function TableDetailPanel({
               <p className="mt-1 text-[11px] text-ink-secondary">
                 {table.billSummary.open_order_count} open order(s)
                 {table.billSummary.unready_order_count
-                  ? ` · ${table.billSummary.unready_order_count} preparing`
+                  ? ` · ${table.billSummary.unready_order_count} in kitchen`
                   : " · Kitchen clear"}
               </p>
             )}

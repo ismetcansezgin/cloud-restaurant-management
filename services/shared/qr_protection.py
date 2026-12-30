@@ -298,19 +298,7 @@ class QRRateLimitMiddleware(BaseHTTPMiddleware):
             )
             if not decision.allowed:
                 return _too_many_requests_response(decision)
-            if match.action == "read":
-                return _invalid_qr_response(decision)
-            try:
-                response = await call_next(request)
-            except Exception:
-                logger.exception(
-                    "qr_request_unhandled_error",
-                    extra={"fields": {"method": request.method, "action": match.action}},
-                )
-                return _server_error_qr_response(decision)
-            for header_name, header_value in _rate_limit_headers(decision).items():
-                response.headers[header_name] = header_value
-            return response
+            return _invalid_qr_response(decision)
 
         request.state.qr_token_payload = payload
         if match.action == "order":

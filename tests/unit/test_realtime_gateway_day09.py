@@ -277,9 +277,9 @@ def test_ws_auth_4401_rejections() -> None:
         for bad_token in bad_tokens:
             url = "/ws" if not bad_token else f"/ws?token={bad_token}"
             with pytest.raises(WebSocketDisconnect) as exc:
-                with client.websocket_connect(url):
-                    pass
-            assert exc.value.code in (4401, 1006)
+                with client.websocket_connect(url) as ws:
+                    ws.receive_json()
+            assert exc.value.code == 4401
 
     # Fail-closed when Redis JTI lookup raises an error
     failing_redis = FakePubSubRedis(healthy=True, fail_exists=True)
@@ -287,9 +287,9 @@ def test_ws_auth_4401_rejections() -> None:
     valid_token = _make_ws_token(tenant_id=tenant_id, role="waiter")
     with TestClient(fail_app) as client:
         with pytest.raises(WebSocketDisconnect) as exc:
-            with client.websocket_connect(f"/ws?token={valid_token}"):
-                pass
-        assert exc.value.code in (4401, 1006)
+            with client.websocket_connect(f"/ws?token={valid_token}") as ws:
+                ws.receive_json()
+        assert exc.value.code == 4401
 
 
 def test_ws_auth_header_query_and_tenant_spoof_ignored() -> None:
@@ -344,9 +344,9 @@ def test_ws_channel_authorization_4403_and_defaults() -> None:
             f"/ws?token={manager_token}&channels=,,,",
         ):
             with pytest.raises(WebSocketDisconnect) as exc:
-                with client.websocket_connect(forbidden_query):
-                    pass
-            assert exc.value.code in (4403, 1006)
+                with client.websocket_connect(forbidden_query) as ws:
+                    ws.receive_json()
+            assert exc.value.code == 4403
 
         # Omitted or whitespace ?channels defaults to sorted allowed channels
         with client.websocket_connect(f"/ws?token={manager_token}") as ws_mgr:

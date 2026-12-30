@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -25,6 +26,7 @@ from .auth import (
     extract_token,
     parse_channels,
     revalidate_active_session,
+    validate_websocket_origin,
 )
 from .config import RealtimeGatewaySettings
 from .hub import WS_CLOSE_GOING_AWAY, ClientConnection, TenantRoomHub, utc_now_z
@@ -167,16 +169,29 @@ def create_app(
             )
             return
 
+        if not validate_websocket_origin(websocket, cfg):
+            await websocket.close(
+                code=WS_CLOSE_FORBIDDEN_CHANNEL,
+                reason="Forbidden origin",
+            )
+            return
+
         ctx, close_code, close_reason = await authenticate_websocket(
             websocket,
             cfg,
             getattr(application.state, "redis", None),
         )
         if ctx is None:
-            await websocket.close(
-                code=close_code or WS_CLOSE_UNAUTHORIZED,
-                reason=close_reason or "Unauthorized",
-            )
+            # Accept then immediately close so browsers receive real RFC 6455
+            # close codes (4401/4403) instead of HTTP 403 -> opaque 1006.
+            try:
+                await websocket.accept()
+                await websocket.close(
+                    code=close_code or WS_CLOSE_UNAUTHORIZED,
+                    reason=close_reason or "Unauthorized",
+                )
+            except Exception:
+                pass
             return
 
         await websocket.accept()
@@ -190,6 +205,7 @@ def create_app(
             jti=ctx.jti,
             exp=ctx.exp,
             client_id=ctx.client_id,
+            iat=ctx.iat,
         )
         await hub.register(conn)
 
@@ -205,29 +221,106 @@ def create_app(
             if not sent_hello:
                 return
 
+            last_activity = time.monotonic()
+            last_revalidation = last_activity
+            revalidation_interval = min(
+                cfg.ws_revalidation_interval_seconds,
+                cfg.ws_idle_timeout_seconds,
+            )
+
             while True:
-                frame = await asyncio.wait_for(
-                    websocket.receive(),
-                    timeout=cfg.ws_idle_timeout_seconds,
-                )
-                if frame.get("type") == "websocket.disconnect":
-                    return
+                elapsed_idle = time.monotonic() - last_activity
+                remaining_idle = cfg.ws_idle_timeout_seconds - elapsed_idle
+                if remaining_idle <= 0:
+                    try:
+                        await websocket.close(code=1000, reason="Idle timeout")
+                    except Exception:
+                        pass
+                    break
 
-                raw_text = frame.get("text")
-                if not isinstance(raw_text, str):
-                    continue
-
+                wait_timeout = min(remaining_idle, revalidation_interval)
                 try:
-                    message = json.loads(raw_text)
-                except json.JSONDecodeError:
-                    continue
+                    frame = await asyncio.wait_for(
+                        websocket.receive(),
+                        timeout=wait_timeout,
+                    )
+                except TimeoutError:
+                    now_mono = time.monotonic()
+                    if now_mono - last_activity >= cfg.ws_idle_timeout_seconds:
+                        try:
+                            await websocket.close(code=1000, reason="Idle timeout")
+                        except Exception:
+                            pass
+                        break
 
-                if isinstance(message, dict) and message.get("type") == "ping":
                     session_ok, close_reason = await revalidate_active_session(
                         conn.jti,
                         conn.exp,
                         getattr(application.state, "redis", None),
+                        user_id=conn.user_id,
+                        iat=conn.iat,
                     )
+                    last_revalidation = now_mono
+                    if not session_ok:
+                        try:
+                            await websocket.close(
+                                code=WS_CLOSE_UNAUTHORIZED,
+                                reason=close_reason or "Unauthorized",
+                            )
+                        except Exception:
+                            pass
+                        break
+                    continue
+
+                if frame.get("type") == "websocket.disconnect":
+                    return
+
+                last_activity = time.monotonic()
+
+                raw_text = frame.get("text")
+                if not isinstance(raw_text, str):
+                    if last_activity - last_revalidation >= 1.0:
+                        session_ok, close_reason = await revalidate_active_session(
+                            conn.jti,
+                            conn.exp,
+                            getattr(application.state, "redis", None),
+                            user_id=conn.user_id,
+                            iat=conn.iat,
+                        )
+                        last_revalidation = last_activity
+                        if not session_ok:
+                            try:
+                                await websocket.close(
+                                    code=WS_CLOSE_UNAUTHORIZED,
+                                    reason=close_reason or "Unauthorized",
+                                )
+                            except Exception:
+                                pass
+                            break
+                    continue
+
+                if len(raw_text.encode("utf-8")) > cfg.ws_max_message_bytes:
+                    try:
+                        await websocket.close(code=1009, reason="Message too big")
+                    except Exception:
+                        pass
+                    break
+
+                try:
+                    message = json.loads(raw_text)
+                except json.JSONDecodeError:
+                    message = None
+
+                is_ping = isinstance(message, dict) and message.get("type") == "ping"
+                if is_ping or (last_activity - last_revalidation >= 1.0):
+                    session_ok, close_reason = await revalidate_active_session(
+                        conn.jti,
+                        conn.exp,
+                        getattr(application.state, "redis", None),
+                        user_id=conn.user_id,
+                        iat=conn.iat,
+                    )
+                    last_revalidation = last_activity
                     if not session_ok:
                         try:
                             await websocket.close(
@@ -238,6 +331,7 @@ def create_app(
                             pass
                         break
 
+                if is_ping:
                     sent_pong = await conn.send_json(
                         {
                             "type": "pong",
@@ -247,11 +341,6 @@ def create_app(
                     )
                     if not sent_pong:
                         break
-        except TimeoutError:
-            try:
-                await websocket.close(code=1000, reason="Idle timeout")
-            except Exception:
-                pass
         except WebSocketDisconnect:
             return
         finally:

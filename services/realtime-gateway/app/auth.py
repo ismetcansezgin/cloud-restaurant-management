@@ -14,7 +14,7 @@ from fastapi import WebSocket
 from jwt import ExpiredSignatureError, PyJWTError
 
 from shared.cors import is_origin_allowed
-from shared.redis_client import is_jti_revoked
+from shared.redis_client import get_user_revoked_after, is_jti_revoked
 
 from .config import RealtimeGatewaySettings
 
@@ -33,11 +33,13 @@ ROLE_ALLOWED_EVENTS: dict[str, set[str]] = {
     "waiter": {
         "table_status_changed",
         "stock_updated",
+        "order_preparing",
         "order_ready",
         "order_cancelled",
     },
     "chef": {
         "new_order",
+        "order_preparing",
         "order_ready",
         "order_cancelled",
     },
@@ -47,6 +49,7 @@ ROLE_ALLOWED_EVENTS: dict[str, set[str]] = {
     },
     "manager": {
         "new_order",
+        "order_preparing",
         "order_ready",
         "order_cancelled",
         "table_status_changed",
@@ -56,6 +59,7 @@ ROLE_ALLOWED_EVENTS: dict[str, set[str]] = {
 
 CANONICAL_EVENT_CHANNELS: dict[str, str] = {
     "new_order": "kds",
+    "order_preparing": "kds",
     "order_ready": "kds",
     "order_cancelled": "kds",
     "table_status_changed": "tables",
@@ -74,6 +78,7 @@ class AuthenticatedSocketContext:
     exp: int
     channels: tuple[str, ...]
     client_id: str | None = None
+    iat: int = 0
 
 
 def extract_client_id(websocket: WebSocket) -> str | None:
@@ -179,6 +184,7 @@ async def authenticate_websocket(
     role = claims.get("role")
     jti = claims.get("jti")
     exp = claims.get("exp")
+    iat = claims.get("iat")
 
     if (
         token_type != "access"
@@ -189,6 +195,7 @@ async def authenticate_websocket(
         or not isinstance(jti, str)
         or not jti.strip()
         or not isinstance(exp, int)
+        or not isinstance(iat, int)
     ):
         return None, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
 
@@ -198,6 +205,9 @@ async def authenticate_websocket(
     try:
         if await is_jti_revoked(redis_client, jti.strip()):
             return None, WS_CLOSE_UNAUTHORIZED, "Token revoked"
+        revoked_after = await get_user_revoked_after(redis_client, user_id)
+        if revoked_after is not None and iat <= revoked_after:
+            return None, WS_CLOSE_UNAUTHORIZED, "Session has been revoked"
     except Exception:
         return None, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
 
@@ -214,6 +224,7 @@ async def authenticate_websocket(
             exp=exp,
             channels=tuple(channels),
             client_id=extract_client_id(websocket),
+            iat=iat,
         ),
         None,
         None,
@@ -226,19 +237,24 @@ async def revalidate_active_session(
     redis_client: Any,
     *,
     now_ts: float | None = None,
+    user_id: str = "",
+    iat: int = 0,
 ) -> tuple[bool, str | None]:
-    """Verify an active WebSocket session has not expired or had its JWT JTI revoked."""
+    """Verify an active WebSocket session has not expired or been revoked."""
     current_ts = time.time() if now_ts is None else now_ts
     if exp > 0 and current_ts >= exp:
         return False, "Token expired"
 
-    if redis_client is not None and jti.strip():
+    if redis_client is not None and (jti.strip() or user_id.strip()):
         try:
-            if await is_jti_revoked(redis_client, jti.strip()):
+            if jti.strip() and await is_jti_revoked(redis_client, jti.strip()):
                 return False, "Token revoked"
+            if user_id.strip():
+                revoked_after = await get_user_revoked_after(redis_client, user_id.strip())
+                if revoked_after is not None and iat <= revoked_after:
+                    return False, "Session has been revoked"
         except Exception:
-            # Fail open on transient Redis lookup glitches during keepalive pings.
-            pass
+            return False, "Session validation unavailable"
 
     return True, None
 

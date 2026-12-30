@@ -109,7 +109,7 @@ export function PrintableCheckModal({
           <ul className="space-y-1.5">
             {bill.items.map((item) => (
               <li
-                key={item.menu_item_id}
+                key={`${item.menu_item_id}-${item.unit_price}`}
                 className="flex items-start justify-between gap-2"
               >
                 <span className="min-w-0 flex-1 break-words">

@@ -368,6 +368,17 @@ export interface NewOrderEvent {
   created_at: string;
 }
 
+export interface OrderPreparingEvent {
+  event: "order_preparing";
+  tenant_id: string;
+  order_id: string;
+  table_id: string;
+  table_number: number;
+  table_name: string;
+  status: Extract<OrderStatus, "preparing">;
+  timestamp: string;
+}
+
 export interface OrderReadyEvent {
   event: "order_ready";
   tenant_id: string;
@@ -409,6 +420,7 @@ export interface StockUpdatedEvent {
 
 export type RealtimeEvent =
   | NewOrderEvent
+  | OrderPreparingEvent
   | OrderReadyEvent
   | OrderCancelledEvent
   | TableStatusChangedEvent
@@ -423,10 +435,24 @@ export interface WsPongMessage {
   timestamp: string;
 }
 
+export interface WsResyncRequiredMessage {
+  type: "resync_required";
+  reason?: string;
+  timestamp?: string;
+}
+
+export interface WsServerShutdownMessage {
+  type: "server_shutdown";
+  reason?: string;
+  reconnect?: boolean;
+  timestamp?: string;
+}
+
 export type RealtimeEventType = RealtimeEvent["event"];
 
 export interface RealtimeEventMap {
   new_order: NewOrderEvent;
+  order_preparing: OrderPreparingEvent;
   order_ready: OrderReadyEvent;
   order_cancelled: OrderCancelledEvent;
   table_status_changed: TableStatusChangedEvent;
@@ -442,7 +468,9 @@ export interface WsConnectedMessage {
 export type WsInboundMessage =
   | RealtimeEvent
   | WsConnectedMessage
-  | WsPongMessage;
+  | WsPongMessage
+  | WsResyncRequiredMessage
+  | WsServerShutdownMessage;
 
 // ---------------------------------------------------------------------------
 // §6 Billing & Revenue Reports API (`billing-reports-service`)

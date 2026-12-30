@@ -54,6 +54,7 @@ export interface UseWaiterFloorPlanResult {
   isRefreshing: boolean;
   updatingTableId: string | null;
   deliveringOrderId: string | null;
+  cancellingOrderId: string | null;
   error: string | null;
   lastSyncedAt: string | null;
   setSelectedTableId: (tableId: string | null) => void;
@@ -64,6 +65,11 @@ export interface UseWaiterFloorPlanResult {
     nextStatus: TableStatus,
   ) => Promise<void>;
   markOrderDelivered: (orderId: string, tableId: string) => Promise<void>;
+  cancelOrder: (
+    orderId: string,
+    tableId: string,
+    reason: string,
+  ) => Promise<boolean>;
   dismissReadyAlert: (orderId: string, tableId?: string) => void;
   enterPreviewMode: () => void;
   exitPreviewMode: () => void;
@@ -113,6 +119,9 @@ export function useWaiterFloorPlan(): UseWaiterFloorPlanResult {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [updatingTableId, setUpdatingTableId] = useState<string | null>(null);
   const [deliveringOrderId, setDeliveringOrderId] = useState<string | null>(
+    null,
+  );
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
@@ -522,6 +531,69 @@ export function useWaiterFloorPlan(): UseWaiterFloorPlanResult {
     [dismissReadyAlert, fetchSingleTablePreview, mode, showToast, user?.tenant_id],
   );
 
+  const cancelOrder = useCallback(
+    async (
+      orderId: string,
+      tableId: string,
+      reason: string,
+    ): Promise<boolean> => {
+      const trimmedReason = reason.trim();
+      if (!trimmedReason) {
+        showToast({
+          title: "Reason required",
+          description: "Please enter a cancellation reason.",
+          variant: "warning",
+          durationMs: 3500,
+        });
+        return false;
+      }
+
+      if (mode === "preview") {
+        dismissReadyAlert(orderId, tableId);
+        showToast({
+          title: "Order cancelled (preview)",
+          description: trimmedReason,
+          variant: "info",
+          durationMs: 3000,
+        });
+        return true;
+      }
+
+      setCancellingOrderId(orderId);
+      try {
+        await ordersApi.cancel(orderId, { reason: trimmedReason });
+        if (!mountedRef.current) return false;
+        dismissReadyAlert(orderId, tableId);
+        void fetchSingleTablePreview(tableId);
+        void refreshFloorPlan({ silent: true });
+        showToast({
+          title: "Order cancelled",
+          description: "Stock restored and kitchen notified.",
+          variant: "success",
+          durationMs: 3500,
+        });
+        return true;
+      } catch (err: unknown) {
+        if (!mountedRef.current) return false;
+        showToast({
+          title: "Unable to cancel order",
+          description: formatErrorMessage(
+            err,
+            "Please verify the order status and try again.",
+          ),
+          variant: "error",
+          durationMs: 4500,
+        });
+        return false;
+      } finally {
+        if (mountedRef.current) {
+          setCancellingOrderId(null);
+        }
+      }
+    },
+    [dismissReadyAlert, fetchSingleTablePreview, mode, refreshFloorPlan, showToast],
+  );
+
   const enterPreviewMode = useCallback(() => {
     setMode("preview");
     setError(null);
@@ -564,6 +636,7 @@ export function useWaiterFloorPlan(): UseWaiterFloorPlanResult {
     isRefreshing,
     updatingTableId,
     deliveringOrderId,
+    cancellingOrderId,
     error,
     lastSyncedAt,
     setSelectedTableId,
@@ -571,6 +644,7 @@ export function useWaiterFloorPlan(): UseWaiterFloorPlanResult {
     refreshSelectedBill,
     updateTableStatus,
     markOrderDelivered,
+    cancelOrder,
     dismissReadyAlert,
     enterPreviewMode,
     exitPreviewMode,

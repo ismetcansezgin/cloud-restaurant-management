@@ -158,15 +158,15 @@ def test_realtime_gateway_ws_handshake_tenant_binding_auth_and_isolation() -> No
             f"/ws?token={token_revoked}",
         ):
             with pytest.raises(WebSocketDisconnect) as exc_auth:
-                with client.websocket_connect(bad_url):
-                    pass
-            assert exc_auth.value.code in (4401, 1006)
+                with client.websocket_connect(bad_url) as ws:
+                    ws.receive_json()
+            assert exc_auth.value.code == 4401
 
         # 2. Chef requesting `tables` channel is rejected with 4403.
         with pytest.raises(WebSocketDisconnect) as exc_rbac:
-            with client.websocket_connect(f"/ws?token={token_a_chef}&channels=tables"):
-                pass
-        assert exc_rbac.value.code in (4403, 1006)
+            with client.websocket_connect(f"/ws?token={token_a_chef}&channels=tables") as ws:
+                ws.receive_json()
+        assert exc_rbac.value.code == 4403
 
         # 3. Spoofed ?tenant_id query parameter is ignored; JWT tenant_id strictly binds room.
         with client.websocket_connect(

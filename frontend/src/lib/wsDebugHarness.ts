@@ -57,6 +57,7 @@ export type ConnectionBadgeVariant =
 export function inferEventChannel(eventType: RealtimeEventType): WsChannel {
   switch (eventType) {
     case "new_order":
+    case "order_preparing":
     case "order_ready":
     case "order_cancelled":
       return "kds";
@@ -105,6 +106,8 @@ export function summarizeRealtimeEvent(event: RealtimeEvent): string {
       const itemCount = Array.isArray(event.items) ? event.items.length : 0;
       return `${event.table_name} (#${event.table_number}) · ${event.source.toUpperCase()} order · ${itemCount} item(s) · status: ${event.status}`;
     }
+    case "order_preparing":
+      return `${event.table_name} (#${event.table_number}) · order ${event.order_id} started (${event.status})`;
     case "order_ready":
       return `${event.table_name} (#${event.table_number}) · order ${event.order_id} marked ${event.status}`;
     case "order_cancelled":
@@ -200,6 +203,7 @@ export function computeDebugMetrics(
 ): WsDebugMetrics {
   const countsByEvent: Record<RealtimeEventType, number> = {
     new_order: 0,
+    order_preparing: 0,
     order_ready: 0,
     order_cancelled: 0,
     table_status_changed: 0,
@@ -278,6 +282,17 @@ export function createSyntheticSampleEvent(
           },
         ],
         created_at: nowIso,
+      };
+    case "order_preparing":
+      return {
+        event: "order_preparing",
+        tenant_id: tenantId,
+        order_id: "00000000-0000-4000-8000-000000000101",
+        table_id: "00000000-0000-4000-8000-000000000005",
+        table_number: 5,
+        table_name: "Table 5",
+        status: "preparing",
+        timestamp: nowIso,
       };
     case "order_ready":
       return {

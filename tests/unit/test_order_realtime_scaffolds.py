@@ -130,23 +130,23 @@ def test_realtime_gateway_health_and_ws_auth() -> None:
 
         # Missing token rejected with 4401
         with pytest.raises(WebSocketDisconnect) as exc_missing:
-            with client.websocket_connect("/ws"):
-                pass
-        assert exc_missing.value.code in (4401, 1006)
+            with client.websocket_connect("/ws") as ws:
+                ws.receive_json()
+        assert exc_missing.value.code == 4401
 
         # Revoked JTI rejected with 4401
         revoked_token = _make_access_token(role="waiter", jti="jti-revoked")
         with pytest.raises(WebSocketDisconnect) as exc_revoked:
-            with client.websocket_connect(f"/ws?token={revoked_token}"):
-                pass
-        assert exc_revoked.value.code in (4401, 1006)
+            with client.websocket_connect(f"/ws?token={revoked_token}") as ws:
+                ws.receive_json()
+        assert exc_revoked.value.code == 4401
 
         # Chef requesting tables channel rejected with 4403
         chef_token = _make_access_token(role="chef", jti="jti-chef")
         with pytest.raises(WebSocketDisconnect) as exc_forbidden:
-            with client.websocket_connect(f"/ws?token={chef_token}&channels=tables"):
-                pass
-        assert exc_forbidden.value.code in (4403, 1006)
+            with client.websocket_connect(f"/ws?token={chef_token}&channels=tables") as ws:
+                ws.receive_json()
+        assert exc_forbidden.value.code == 4403
 
         # Valid waiter token connects and receives connected + pong
         waiter_token = _make_access_token(role="waiter", jti="jti-waiter")

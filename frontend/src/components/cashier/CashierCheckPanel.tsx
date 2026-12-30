@@ -66,7 +66,7 @@ export function CashierCheckPanel({
       : null);
 
   const isBlocked = Boolean(effectiveAlert);
-  const closeDisabled = isClosingBill || !canCloseRole || isBlocked;
+  const closeDisabled = isLoading || isClosingBill || !canCloseRole || isBlocked;
 
   return (
     <section
@@ -197,7 +197,7 @@ export function CashierCheckPanel({
           </thead>
           <tbody className="divide-y divide-line-subtle bg-surface-base">
             {preview.items.map((item) => (
-              <tr key={item.menu_item_id}>
+              <tr key={`${item.menu_item_id}-${item.unit_price}`}>
                 <td className="px-3.5 py-2.5 font-medium text-ink-primary">
                   {item.name}
                 </td>
