@@ -699,13 +699,13 @@ def test_order_service_mounts_qr_rate_limit_and_preserves_idempotency_behavior(
     )
 
     with TestClient(order_app) as client:
-        # Day 06 behavior preserved: invalid/sample token without Idempotency-Key returns 400
+        # Invalid/sample QR token without Idempotency-Key fails auth cleanly with 401
         missing_idem = client.post(
             "/api/v1/qr/sample-token/orders",
             headers={"X-Real-IP": "198.51.100.55"},
             json={},
         )
-        assert missing_idem.status_code == 400
+        assert missing_idem.status_code == 401
 
         # Valid QR token missing Idempotency-Key consumes order bucket up to 429 with CORS headers
         for _ in range(2):

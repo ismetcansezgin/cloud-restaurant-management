@@ -167,6 +167,9 @@ class _InMemoryTableOrderSession:
         if entity is MenuItem:
             return _FakeExecuteResult(self._match_menu_items(statement))
 
+        if "FROM orders" in sql:
+            return _FakeExecuteResult([])
+
         raise AssertionError(f"Unexpected statement in test double: {sql}")
 
     def _extract_criteria(self, statement: Any) -> dict[str, Any]:

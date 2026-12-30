@@ -290,7 +290,7 @@ export function TablePlanGrid({
                       </span>
                       {table.billSummary.unready_order_count ? (
                         <span className="font-semibold">
-                          {table.billSummary.unready_order_count} preparing
+                          {table.billSummary.unready_order_count} in kitchen
                         </span>
                       ) : (
                         <span>Kitchen clear</span>

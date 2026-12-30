@@ -603,8 +603,8 @@ def test_realtime_gateway_enforces_chef_4403_and_kds_event_isolation() -> None:
             with pytest.raises(WebSocketDisconnect) as exc_info:
                 with client.websocket_connect(
                     f"/ws?token={chef_tok}&channels={forbidden_channels}"
-                ):
-                    pass
+                ) as ws_forbidden:
+                    ws_forbidden.receive_json()
             assert exc_info.value.code == 4403
 
         with (

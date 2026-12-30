@@ -532,6 +532,8 @@ async def test_kds_preparing_ready_delivered_transitions_table_and_events() -> N
         assert prep_res.status_code == 200
         assert prep_res.json()["status"] == "preparing"
         assert prep_res.json()["table_status"] == "awaiting_order"
+        assert len(fake_redis.published) == 1
+        assert json.loads(fake_redis.published[0][1])["event"] == "order_preparing"
 
         # Invalid duplicate preparing transition -> 409
         assert (
@@ -549,8 +551,8 @@ async def test_kds_preparing_ready_delivered_transitions_table_and_events() -> N
         assert ready_one.status_code == 200
         assert ready_one.json()["status"] == "ready"
         assert ready_one.json()["table_status"] == "awaiting_order"
-        assert len(fake_redis.published) == 1
-        assert json.loads(fake_redis.published[0][1])["event"] == "order_ready"
+        assert len(fake_redis.published) == 2
+        assert json.loads(fake_redis.published[1][1])["event"] == "order_ready"
 
         # Second ready: no remaining pending/preparing orders -> table turns occupied.
         ready_two = await client.patch(
@@ -560,12 +562,12 @@ async def test_kds_preparing_ready_delivered_transitions_table_and_events() -> N
         assert ready_two.status_code == 200
         assert ready_two.json()["table_status"] == "occupied"
         assert table_a.status == TableStatus.OCCUPIED.value
-        assert len(fake_redis.published) == 3
-        ev_ready = json.loads(fake_redis.published[1][1])
-        ev_table = json.loads(fake_redis.published[2][1])
-        assert fake_redis.published[1][0] == kds_channel(tenant_a)
+        assert len(fake_redis.published) == 4
+        ev_ready = json.loads(fake_redis.published[2][1])
+        ev_table = json.loads(fake_redis.published[3][1])
+        assert fake_redis.published[2][0] == kds_channel(tenant_a)
         assert ev_ready["event"] == "order_ready"
-        assert fake_redis.published[2][0] == tables_channel(tenant_a)
+        assert fake_redis.published[3][0] == tables_channel(tenant_a)
         assert ev_table["event"] == "table_status_changed"
         assert ev_table["status"] == "occupied"
 

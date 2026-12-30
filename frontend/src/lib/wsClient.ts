@@ -35,6 +35,7 @@ const ALL_WS_CHANNELS: readonly WsChannel[] = ["tables", "kds"];
 
 const REALTIME_EVENT_TYPES: ReadonlySet<string> = new Set<RealtimeEventType>([
   "new_order",
+  "order_preparing",
   "order_ready",
   "order_cancelled",
   "table_status_changed",
@@ -100,6 +101,7 @@ export interface RealtimeSocketClientHandlers {
   onEvent?: WsAnyEventHandler;
   onReconnect?: () => void;
   onAuthError?: (code: number, reason: string) => void;
+  onResyncRequired?: (reason?: string) => void;
 }
 
 export interface RealtimeSocketClientOptions
@@ -313,6 +315,26 @@ export function parseWsInboundMessage(raw: unknown): WsInboundMessage | null {
     };
   }
 
+  if (record.type === "resync_required") {
+    return {
+      type: "resync_required",
+      reason: typeof record.reason === "string" ? record.reason : undefined,
+      timestamp:
+        typeof record.timestamp === "string" ? record.timestamp : undefined,
+    };
+  }
+
+  if (record.type === "server_shutdown") {
+    return {
+      type: "server_shutdown",
+      reason: typeof record.reason === "string" ? record.reason : undefined,
+      reconnect:
+        typeof record.reconnect === "boolean" ? record.reconnect : undefined,
+      timestamp:
+        typeof record.timestamp === "string" ? record.timestamp : undefined,
+    };
+  }
+
   if (
     typeof record.event === "string" &&
     REALTIME_EVENT_TYPES.has(record.event) &&
@@ -455,6 +477,7 @@ export class RealtimeSocketClient {
 
   private onReconnect?: () => void;
   private onAuthError?: (code: number, reason: string) => void;
+  private onResyncRequired?: (reason?: string) => void;
 
   private socket: WsSocketLike | null = null;
   private reconnectTimer: WsTimerHandle | null = null;
@@ -490,6 +513,7 @@ export class RealtimeSocketClient {
     this.registry.setAnyHandler(options.onEvent);
     this.onReconnect = options.onReconnect;
     this.onAuthError = options.onAuthError;
+    this.onResyncRequired = options.onResyncRequired;
 
     this.snapshot = {
       status: "idle",
@@ -521,6 +545,7 @@ export class RealtimeSocketClient {
     this.registry.setAnyHandler(handlers.onEvent);
     this.onReconnect = handlers.onReconnect;
     this.onAuthError = handlers.onAuthError;
+    this.onResyncRequired = handlers.onResyncRequired;
   }
 
   subscribe<K extends RealtimeEventType>(
@@ -632,6 +657,16 @@ export class RealtimeSocketClient {
         } else if (parsed.type === "pong") {
           this.patchSnapshot({
             lastPongAt: parsed.timestamp,
+          });
+        } else if (parsed.type === "resync_required") {
+          try {
+            this.onResyncRequired?.(parsed.reason);
+          } catch {
+            // Isolate resync callback errors from socket lifecycle.
+          }
+        } else if (parsed.type === "server_shutdown") {
+          this.patchSnapshot({
+            lastError: parsed.reason || "Server restarting — reconnecting...",
           });
         }
         return;

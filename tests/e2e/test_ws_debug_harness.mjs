@@ -154,6 +154,7 @@ test("computeDebugMetrics computes per-event counts, live/simulated breakdown, l
     simulatedCount: 0,
     countsByEvent: {
       new_order: 0,
+      order_preparing: 0,
       order_ready: 0,
       order_cancelled: 0,
       table_status_changed: 0,

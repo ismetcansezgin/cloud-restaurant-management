@@ -403,8 +403,8 @@ def test_ws_expired_jwt_and_mid_session_ping_revalidation(monkeypatch: pytest.Mo
 
     with TestClient(app) as client:
         with pytest.raises(WebSocketDisconnect) as expired_exc:
-            with client.websocket_connect(f"/ws?token={expired_token}&channels=tables"):
-                pass
+            with client.websocket_connect(f"/ws?token={expired_token}&channels=tables") as ws:
+                ws.receive_json()
         assert expired_exc.value.code == 4401
 
         # Mid-session JTI revocation detected cleanly on ping heartbeat

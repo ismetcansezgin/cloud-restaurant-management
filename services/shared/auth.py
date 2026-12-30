@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from .config import BaseServiceSettings, get_settings
 from .models import UserRole
+from .redis_client import get_user_revoked_after
 from .security import TokenError, TokenExpiredError, decode_jwt_token
 
 _BEARER_SCHEME = HTTPBearer(auto_error=False)
@@ -40,6 +41,14 @@ async def _is_jti_revoked(request: Request, jti: str) -> bool:
     if redis_client is None:
         return False
     return bool(await redis_client.exists(f"revoked_jti:{jti}"))
+
+
+async def _is_user_session_revoked(request: Request, user_id: UUID, iat: int) -> bool:
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is None:
+        return False
+    revoked_after = await get_user_revoked_after(redis_client, user_id)
+    return revoked_after is not None and iat <= revoked_after
 
 
 async def get_current_user(
@@ -75,7 +84,9 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    if await _is_jti_revoked(request, payload.jti):
+    if await _is_jti_revoked(request, payload.jti) or await _is_user_session_revoked(
+        request, payload.sub, payload.iat
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=REVOKED_TOKEN_DETAIL,

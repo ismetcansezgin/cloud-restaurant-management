@@ -413,8 +413,8 @@ async def test_shared_redis_jti_revocation_enforced_across_realtime_gateway_pods
 
             # New connection to Pod 2 with the revoked token is rejected immediately with 4401.
             with pytest.raises(WebSocketDisconnect) as exc_new:
-                with c2.websocket_connect(f"/ws?token={token}&channels=tables"):
-                    pass
+                with c2.websocket_connect(f"/ws?token={token}&channels=tables") as ws2:
+                    ws2.receive_json()
             assert exc_new.value.code == 4401
 
             # Active connection on Pod 1 is closed with 4401 upon session revalidation ping.

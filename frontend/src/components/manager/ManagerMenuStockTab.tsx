@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui";
 import {
   LOW_STOCK_THRESHOLD,
@@ -67,18 +67,38 @@ export function ManagerMenuStockTab({
 
   // Inline stock input drafts keyed by item ID.
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
+  const prevServerStockRef = useRef<Record<string, number>>({});
+  const prevUpdatingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    const prevServerStock = prevServerStockRef.current;
+    const prevUpdatingIds = prevUpdatingIdsRef.current;
     setStockDrafts((prev) => {
       const next: Record<string, string> = {};
       for (const item of items) {
+        const isUpdating = updatingIds.has(item.id);
+        const justFinishedSaving = prevUpdatingIds.has(item.id) && !isUpdating;
+        const prevDraft = prev[item.id];
+        const prevQty = prevServerStock[item.id];
+        const hasUnsavedDraft =
+          prevDraft !== undefined &&
+          prevQty !== undefined &&
+          prevDraft !== String(prevQty) &&
+          item.stock_qty === prevQty &&
+          !justFinishedSaving;
         next[item.id] =
-          prev[item.id] !== undefined && updatingIds.has(item.id)
-            ? prev[item.id]
+          prevDraft !== undefined && (isUpdating || hasUnsavedDraft)
+            ? prevDraft
             : String(item.stock_qty);
       }
       return next;
     });
+    const nextServerStock: Record<string, number> = {};
+    for (const item of items) {
+      nextServerStock[item.id] = item.stock_qty;
+    }
+    prevServerStockRef.current = nextServerStock;
+    prevUpdatingIdsRef.current = new Set(updatingIds);
   }, [items, updatingIds]);
 
   const categories = useMemo(() => extractMenuCategories(items), [items]);

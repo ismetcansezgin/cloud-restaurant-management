@@ -247,6 +247,7 @@ export function formatRealtimeToastForRole(
         durationMs: 5000,
       };
     }
+    case "order_preparing":
     case "table_status_changed":
       return null;
   }

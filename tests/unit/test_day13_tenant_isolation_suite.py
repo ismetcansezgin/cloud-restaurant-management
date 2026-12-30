@@ -240,9 +240,9 @@ def test_realtime_gateway_ws_penetration_handshake_and_tampered_tokens() -> None
     with TestClient(app) as client:
         for bad_tok in (tampered_ws_tok, alg_none_ws_tok):
             with pytest.raises(WebSocketDisconnect) as exc_info:
-                with client.websocket_connect(f"/ws?token={bad_tok}&channels=kds,tables"):
-                    pass
-            assert exc_info.value.code in (4401, 1006)
+                with client.websocket_connect(f"/ws?token={bad_tok}&channels=kds,tables") as ws:
+                    ws.receive_json()
+            assert exc_info.value.code == 4401
 
         # Spoofed ?tenant_id= on handshake must be ignored for every role.
         for role in ROLE_ALLOWED_CHANNELS:

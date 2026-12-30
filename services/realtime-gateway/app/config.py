@@ -45,6 +45,8 @@ class RealtimeGatewaySettings(BaseSettings):
     ws_pubsub_poll_timeout_seconds: float = 0.02
     ws_send_timeout_seconds: float = 5.0
     ws_pubsub_reconnect_delay_seconds: float = 0.5
+    ws_max_message_bytes: int = Field(default=8192, ge=256)
+    ws_revalidation_interval_seconds: float = Field(default=5.0, ge=0.1)
     ws_shutdown_drain_seconds: float = Field(default=10.0, ge=0.0, le=60.0)
     ws_close_timeout_seconds: float = Field(default=2.0, gt=0.0, le=30.0)
 

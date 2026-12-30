@@ -107,11 +107,25 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     [refreshSession, showToast],
   );
 
+  const handleResyncRequired = useCallback(
+    (_reason?: string) => {
+      dispatch({ type: "RECONNECTED" });
+      showToast({
+        title: "Refreshing live state",
+        description: "Syncing latest data after gateway recovery.",
+        variant: "info",
+        durationMs: 3000,
+      });
+    },
+    [showToast],
+  );
+
   const ws = useWebSocket({
     enabled: isAuthenticated,
     onEvent: handleEvent,
     onReconnect: handleReconnect,
     onAuthError: handleAuthError,
+    onResyncRequired: handleResyncRequired,
   });
 
   wsReconnectRef.current = ws.reconnect;
