@@ -38,6 +38,7 @@ export interface UseWebSocketOptions {
   onEvent?: WsAnyEventHandler;
   onReconnect?: () => void;
   onAuthError?: (code: number, reason: string) => void;
+  onResyncRequired?: (reason?: string) => void;
   heartbeatIntervalMs?: number;
   backoff?: WsBackoffConfig;
   maxReconnectAttempts?: number;
@@ -109,12 +110,14 @@ export function useWebSocket(
     onEvent: options.onEvent,
     onReconnect: options.onReconnect,
     onAuthError: options.onAuthError,
+    onResyncRequired: options.onResyncRequired,
   });
   handlersRef.current = {
     events: options.events,
     onEvent: options.onEvent,
     onReconnect: options.onReconnect,
     onAuthError: options.onAuthError,
+    onResyncRequired: options.onResyncRequired,
   };
 
   const clientRef = useRef<RealtimeSocketClient | null>(null);
@@ -189,6 +192,7 @@ export function useWebSocket(
       onEvent: handlersRef.current.onEvent,
       onReconnect: handlersRef.current.onReconnect,
       onAuthError: handlersRef.current.onAuthError,
+      onResyncRequired: handlersRef.current.onResyncRequired,
       heartbeatIntervalMs: options.heartbeatIntervalMs,
       backoff: backoffConfig,
       maxReconnectAttempts: options.maxReconnectAttempts,

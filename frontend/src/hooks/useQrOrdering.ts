@@ -141,6 +141,7 @@ export function useQrOrdering({
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
 
   const mountedRef = useRef(true);
+  const submittingOrderRef = useRef(false);
   const menuFetchSeqRef = useRef(0);
   const idempotencyKeyRef = useRef<string | null>(null);
   const cartRef = useRef<QrCartItem[]>(cart);
@@ -430,7 +431,7 @@ export function useQrOrdering({
   }, []);
 
   const confirmOrder = useCallback(async () => {
-    if (isSubmittingOrder) {
+    if (submittingOrderRef.current || isSubmittingOrder) {
       return;
     }
     const payload = buildQrOrderPayload(cartRef.current);
@@ -490,6 +491,7 @@ export function useQrOrdering({
       return;
     }
 
+    submittingOrderRef.current = true;
     setIsSubmittingOrder(true);
     setSubmitError(null);
     const idempotencyKey =
@@ -532,20 +534,58 @@ export function useQrOrdering({
               err.message.toLowerCase().includes("sold out")));
 
         if (isSoldOutError) {
+          let actuallySoldOut = true;
           if (soldOutId) {
+            try {
+              const freshMenu = await qrApi.getMenu(normalizedToken);
+              if (mountedRef.current) {
+                setMenu(freshMenu);
+                setFriendlyError(null);
+              }
+              const freshItem = freshMenu.items.find(
+                (item) => item.id === soldOutId,
+              );
+              if (freshItem && !freshItem.is_sold_out) {
+                actuallySoldOut = false;
+              }
+            } catch {
+              actuallySoldOut = true;
+            }
+          } else {
+            void refreshMenu({ silent: true });
+          }
+
+          if (!mountedRef.current) return;
+
+          idempotencyKeyRef.current = null;
+          if (soldOutId && actuallySoldOut) {
             setMenu((prev) => markQrMenuItemSoldOut(prev, soldOutId));
             const nextCart = removeQrCartItem(cartRef.current, soldOutId);
             setCart(nextCart);
             cartRef.current = nextCart;
+            setSubmitError(QR_SOLD_OUT_MESSAGE);
+            showToast({
+              title: QR_SOLD_OUT_MESSAGE,
+              description: "The menu has been refreshed with current stock.",
+              variant: "warning",
+            });
+          } else if (soldOutId && !actuallySoldOut) {
+            const insufficientMsg =
+              "Not enough stock available for the requested quantity. Please lower the quantity and try again.";
+            setSubmitError(insufficientMsg);
+            showToast({
+              title: "Insufficient stock",
+              description: insufficientMsg,
+              variant: "warning",
+            });
+          } else {
+            setSubmitError(QR_SOLD_OUT_MESSAGE);
+            showToast({
+              title: QR_SOLD_OUT_MESSAGE,
+              description: "The menu has been refreshed with current stock.",
+              variant: "warning",
+            });
           }
-          idempotencyKeyRef.current = null;
-          setSubmitError(QR_SOLD_OUT_MESSAGE);
-          showToast({
-            title: QR_SOLD_OUT_MESSAGE,
-            description: "The menu has been refreshed with current stock.",
-            variant: "warning",
-          });
-          void refreshMenu({ silent: true });
           return;
         }
 
@@ -570,6 +610,7 @@ export function useQrOrdering({
 
       setSubmitError(QR_NETWORK_ERROR_MESSAGE);
     } finally {
+      submittingOrderRef.current = false;
       if (mountedRef.current) {
         setIsSubmittingOrder(false);
       }

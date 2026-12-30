@@ -965,7 +965,7 @@ async def test_frontend_api_client_teardown_on_unrecoverable_jwt_and_kvkk_deacti
         with pytest.raises(_FrontendApiClientError) as exc_kvkk:
             await api4.request("GET", "/api/v1/auth/me")
         assert exc_kvkk.value.status == 401
-        assert exc_kvkk.value.detail == EXPECTED_INACTIVE_SESSION_DETAIL
+        assert exc_kvkk.value.detail == REVOKED_TOKEN_DETAIL
         assert api4.refresh_requests_sent == 1
         assert api4.unauthorized_calls == 1
         assert s4.access_token is None and s4.refresh_token is None
@@ -1052,9 +1052,9 @@ async def test_realtime_gateway_ws_jwt_errors_and_rotated_token_reconnect() -> N
     with TestClient(ws_app) as client:
         for ws_path in bad_ws_paths:
             with pytest.raises(WebSocketDisconnect) as exc_info:
-                with client.websocket_connect(ws_path):
-                    pass
-            assert exc_info.value.code in (4401, 1006)
+                with client.websocket_connect(ws_path) as ws:
+                    ws.receive_json()
+            assert exc_info.value.code == 4401
 
         with client.websocket_connect(
             f"/ws?token={rotated_access}&channels=tables,kds"

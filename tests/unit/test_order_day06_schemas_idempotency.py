@@ -236,13 +236,26 @@ def test_idempotency_middleware_enforces_uuid_on_order_creation_routes() -> None
         db_checker=db_ok,
     )
 
+    from shared.security import create_qr_token
+
+    valid_qr = create_qr_token(
+        tenant_id=uuid4(),
+        table_id=uuid4(),
+        table_number=1,
+        qr_version=1,
+        settings=settings,
+    )
+
     with TestClient(app) as client:
         # Health & readiness remain unrestricted without Idempotency-Key
         assert client.get("/api/v1/orders/healthz").status_code == 200
         assert client.get("/api/v1/orders/readyz").status_code == 200
 
+        # Invalid QR token is rejected with 401 before Idempotency-Key check
+        assert client.post("/api/v1/qr/sample-token/orders", json={}).status_code == 401
+
         # Missing or malformed Idempotency-Key rejected with contract 400 payload
-        for endpoint in ("/api/v1/orders", "/api/v1/qr/sample-token/orders"):
+        for endpoint in ("/api/v1/orders", f"/api/v1/qr/{valid_qr}/orders"):
             missing_res = client.post(endpoint, json={})
             assert missing_res.status_code == 400
             assert missing_res.json() == {"detail": idem_mod.MISSING_KEY_DETAIL}

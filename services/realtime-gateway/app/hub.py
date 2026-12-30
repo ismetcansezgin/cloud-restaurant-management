@@ -13,9 +13,9 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from shared.redis_client import kds_channel, tables_channel
+from shared.redis_client import SESSION_REVOKED_CHANNEL, kds_channel, tables_channel
 
-from .auth import is_event_permitted
+from .auth import WS_CLOSE_UNAUTHORIZED, is_event_permitted
 
 WS_CLOSE_GOING_AWAY = 1001
 
@@ -84,6 +84,7 @@ class ClientConnection:
     jti: str = ""
     exp: int = 0
     client_id: str | None = None
+    iat: int = 0
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send_text(
@@ -145,6 +146,7 @@ class TenantRoomHub:
         self._rooms: dict[tuple[str, str], set[ClientConnection]] = {}
         self._subscribed_channels: set[str] = set()
         self._unsubscribing_channels: set[str] = set()
+        self._control_subscribed = False
         self._sync_waiters: list[asyncio.Event] = []
         self._needs_recovery_notice = False
 
@@ -507,6 +509,7 @@ class TenantRoomHub:
                 pass
         self._subscribed_channels.clear()
         self._unsubscribing_channels.clear()
+        self._control_subscribed = False
 
     def _release_sync_waiters(self) -> None:
         if not self._sync_waiters:
@@ -516,29 +519,102 @@ class TenantRoomHub:
         for waiter in waiters:
             waiter.set()
 
+    async def disconnect_revoked_sessions(
+        self,
+        *,
+        jti: str | None = None,
+        user_id: str | None = None,
+        revoked_after: int | None = None,
+    ) -> int:
+        """Unregister and close active sockets matching a revoked JTI or user cutoff."""
+        if not jti and not user_id:
+            return 0
+
+        targets: list[ClientConnection] = []
+        seen: set[ClientConnection] = set()
+        for room in self._rooms.values():
+            for conn in room:
+                if conn in seen:
+                    continue
+                jti_match = bool(jti and conn.jti == jti)
+                user_match = bool(
+                    user_id
+                    and conn.user_id == user_id
+                    and (revoked_after is None or conn.iat <= revoked_after)
+                )
+                if jti_match or user_match:
+                    seen.add(conn)
+                    targets.append(conn)
+
+        if not targets:
+            return 0
+
+        for conn in targets:
+            await self.unregister(conn)
+
+        async def _close_revoked(conn: ClientConnection) -> bool:
+            try:
+                async with conn.send_lock:
+                    await asyncio.wait_for(
+                        conn.websocket.close(
+                            code=WS_CLOSE_UNAUTHORIZED,
+                            reason="Session revoked",
+                        ),
+                        timeout=min(self._send_timeout, 2.0),
+                    )
+                return True
+            except Exception:
+                return False
+
+        results = await asyncio.gather(
+            *(_close_revoked(conn) for conn in targets),
+            return_exceptions=True,
+        )
+        return sum(1 for item in results if item is True)
+
     async def _reconcile_subscriptions(self) -> None:
         desired = self._desired_channels()
         to_subscribe = sorted(desired - self._subscribed_channels)
         to_unsubscribe = sorted(self._subscribed_channels - desired)
+        need_control = bool(desired) and not self._control_subscribed
+        drop_control = not desired and self._control_subscribed
 
-        if to_subscribe or to_unsubscribe:
+        if to_subscribe or to_unsubscribe or need_control or drop_control:
             pubsub = await self._ensure_pubsub()
-            if to_subscribe:
-                await pubsub.subscribe(*to_subscribe)
+            sub_list = list(to_subscribe)
+            if need_control:
+                sub_list.append(SESSION_REVOKED_CHANNEL)
+            if sub_list:
+                await pubsub.subscribe(*sub_list)
                 self._subscribed_channels.update(to_subscribe)
-            if to_unsubscribe:
+                if need_control:
+                    self._control_subscribed = True
+
+            if to_unsubscribe or drop_control:
+                unsub_list = list(to_unsubscribe)
+                if drop_control:
+                    unsub_list.append(SESSION_REVOKED_CHANNEL)
                 self._unsubscribing_channels.update(to_unsubscribe)
                 try:
-                    await pubsub.unsubscribe(*to_unsubscribe)
+                    await pubsub.unsubscribe(*unsub_list)
                     self._subscribed_channels.difference_update(to_unsubscribe)
+                    if drop_control:
+                        self._control_subscribed = False
                 finally:
                     self._unsubscribing_channels.difference_update(to_unsubscribe)
 
             # Re-check if a client rapidly reconnected while unsubscribe was awaiting.
-            newly_desired = sorted(self._desired_channels() - self._subscribed_channels)
-            if newly_desired:
-                await pubsub.subscribe(*newly_desired)
+            latest_desired = self._desired_channels()
+            newly_desired = sorted(latest_desired - self._subscribed_channels)
+            resub_list = list(newly_desired)
+            resub_control = bool(latest_desired) and not self._control_subscribed
+            if resub_control:
+                resub_list.append(SESSION_REVOKED_CHANNEL)
+            if resub_list:
+                await pubsub.subscribe(*resub_list)
                 self._subscribed_channels.update(newly_desired)
+                if resub_control:
+                    self._control_subscribed = True
 
         self._release_sync_waiters()
 
@@ -552,6 +628,32 @@ class TenantRoomHub:
             if isinstance(raw_channel, bytes)
             else str(raw_channel or "")
         )
+        if channel_name == SESSION_REVOKED_CHANNEL:
+            raw_data = message.get("data")
+            if isinstance(raw_data, bytes):
+                raw_data = raw_data.decode("utf-8", errors="replace")
+            if not isinstance(raw_data, str):
+                return
+            try:
+                control = json.loads(raw_data)
+            except json.JSONDecodeError:
+                return
+            if isinstance(control, dict) and control.get("type") == "session_revoked":
+                raw_revoked_after = control.get("revoked_after")
+                revoked_after = (
+                    int(raw_revoked_after)
+                    if isinstance(raw_revoked_after, (int, float))
+                    else None
+                )
+                await self.disconnect_revoked_sessions(
+                    jti=control.get("jti") if isinstance(control.get("jti"), str) else None,
+                    user_id=(
+                        control.get("user_id") if isinstance(control.get("user_id"), str) else None
+                    ),
+                    revoked_after=revoked_after,
+                )
+            return
+
         parsed_channel = parse_redis_channel(channel_name)
         if parsed_channel is None:
             return

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shared.audit import AuditAction, write_audit_log
 from shared.auth import CurrentUser, require_manager, require_roles, require_waiter_or_manager
 from shared.db import get_tenant_db_session
-from shared.models import RestaurantTable, TableStatus, UserRole
+from shared.models import Order, OrderStatus, RestaurantTable, TableStatus, UserRole
 from shared.redis_client import publish_event, tables_channel
 from shared.security import create_qr_token, decode_qr_token
 
@@ -35,6 +35,12 @@ require_tables_reader = require_roles(
     UserRole.MANAGER,
 )
 _QR_LINK_ROLES: frozenset[UserRole] = frozenset({UserRole.WAITER, UserRole.MANAGER})
+ACTIVE_UNPAID_ORDER_STATUSES: tuple[str, ...] = (
+    OrderStatus.PENDING.value,
+    OrderStatus.PREPARING.value,
+    OrderStatus.READY.value,
+    OrderStatus.DELIVERED.value,
+)
 
 
 def _to_table_out(
@@ -201,6 +207,33 @@ async def update_table(
         )
 
     previous_status = table.status
+    requested_status = updates.get("status")
+    if (
+        isinstance(requested_status, TableStatus)
+        and requested_status == TableStatus.EMPTY
+        and previous_status != TableStatus.EMPTY.value
+    ):
+        open_order_id = (
+            await session.execute(
+                select(Order.id)
+                .where(
+                    Order.tenant_id == current_user.tenant_id,
+                    Order.table_id == table.id,
+                    Order.bill_id.is_(None),
+                    Order.status.in_(ACTIVE_UNPAID_ORDER_STATUSES),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if open_order_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Cannot mark table empty while it has active unpaid orders. "
+                    "Cancel or close open orders first."
+                ),
+            )
+
     now = datetime.now(UTC)
     for field, value in updates.items():
         if field == "status" and isinstance(value, TableStatus):

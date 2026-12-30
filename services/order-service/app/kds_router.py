@@ -192,6 +192,7 @@ async def list_kds_queue(
 @router.patch("/{order_id}/preparing", response_model=OrderStatusTransitionOut)
 async def mark_order_preparing(
     order_id: UUID,
+    request: Request,
     current_user: Annotated[CurrentUser, Depends(require_chef_or_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> OrderStatusTransitionOut:
@@ -213,6 +214,23 @@ async def mark_order_preparing(
     await session.flush()
     if hasattr(session, "commit"):
         await session.commit()
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        await publish_event(
+            redis_client,
+            kds_channel(current_user.tenant_id),
+            {
+                "event": "order_preparing",
+                "tenant_id": str(current_user.tenant_id),
+                "order_id": str(order.id),
+                "table_id": str(table.id),
+                "table_number": table.table_number,
+                "table_name": table.name,
+                "status": OrderStatus.PREPARING.value,
+                "timestamp": _format_utc_z(now),
+            },
+        )
 
     return OrderStatusTransitionOut(
         order_id=order.id,

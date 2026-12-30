@@ -143,9 +143,16 @@ export function useCashierBilling(): UseCashierBillingResult {
   );
 
   const setSelectedTableId = useCallback((tableId: string | null) => {
+    const changed = tableId !== selectedTableIdRef.current;
     setSelectedTableIdState(tableId);
     selectedTableIdRef.current = tableId;
     setUnreadyAlert(null);
+    if (changed) {
+      setSelectedPreview(null);
+      if (tableId && modeRef.current === "live") {
+        setIsPreviewLoading(true);
+      }
+    }
   }, []);
 
   const fetchPreviewForTable = useCallback(
@@ -179,6 +186,7 @@ export function useCashierBilling(): UseCashierBillingResult {
         if (
           !mountedRef.current ||
           seq !== previewSeqRef.current ||
+          selectedTableIdRef.current !== tableId ||
           modeRef.current !== "live"
         ) {
           return;
@@ -193,7 +201,13 @@ export function useCashierBilling(): UseCashierBillingResult {
             : null,
         );
       } catch (err: unknown) {
-        if (!mountedRef.current || seq !== previewSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          seq !== previewSeqRef.current ||
+          selectedTableIdRef.current !== tableId
+        ) {
+          return;
+        }
         if (err instanceof ApiClientError && err.status === 404) {
           setSelectedPreview(null);
           setUnreadyAlert(null);
@@ -355,7 +369,12 @@ export function useCashierBilling(): UseCashierBillingResult {
 
   const closeSelectedBill = useCallback(async () => {
     const preview = selectedPreview;
-    if (!preview || isClosingBill) {
+    if (
+      !preview ||
+      isClosingBill ||
+      isPreviewLoading ||
+      preview.table_id !== selectedTableIdRef.current
+    ) {
       return;
     }
 

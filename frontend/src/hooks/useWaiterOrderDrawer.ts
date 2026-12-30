@@ -446,8 +446,22 @@ export function useWaiterOrderDrawer({
 
       if (err instanceof ApiClientError && err.status === 400) {
         const soldOutId = err.payload?.menu_item_id;
-        if (typeof soldOutId === "string" && soldOutId.length > 0) {
-          setMenuItems((prev) => markMenuItemSoldOutById(prev, soldOutId));
+        if (modeRef.current === "preview") {
+          if (typeof soldOutId === "string" && soldOutId.length > 0) {
+            setMenuItems((prev) => markMenuItemSoldOutById(prev, soldOutId));
+          }
+        } else {
+          try {
+            const freshMenu = await menuApi.list();
+            if (mountedRef.current && modeRef.current === "live") {
+              setMenuItems(freshMenu.items);
+              setMenuError(null);
+            }
+          } catch {
+            if (typeof soldOutId === "string" && soldOutId.length > 0) {
+              setMenuItems((prev) => markMenuItemSoldOutById(prev, soldOutId));
+            }
+          }
         }
         const detail = err.detail || WAITER_SOLD_OUT_MESSAGE;
         setSubmitError(detail);

@@ -121,6 +121,7 @@ export function WaiterView() {
     isRefreshing,
     updatingTableId,
     deliveringOrderId,
+    cancellingOrderId,
     error,
     lastSyncedAt,
     setSelectedTableId,
@@ -128,6 +129,7 @@ export function WaiterView() {
     refreshSelectedBill,
     updateTableStatus,
     markOrderDelivered,
+    cancelOrder,
     dismissReadyAlert,
     enterPreviewMode,
     exitPreviewMode,
@@ -339,6 +341,7 @@ export function WaiterView() {
             isBillLoading={isBillPreviewLoading}
             isUpdatingStatus={updatingTableId === selectedTable?.id}
             deliveringOrderId={deliveringOrderId}
+            cancellingOrderId={cancellingOrderId}
             isPreviewMode={mode === "preview"}
             onChangeStatus={(table, nextStatus) => {
               void updateTableStatus(table, nextStatus);
@@ -347,6 +350,9 @@ export function WaiterView() {
             onMarkDelivered={(orderId, tableId) => {
               void markOrderDelivered(orderId, tableId);
             }}
+            onCancelOrder={(orderId, tableId, reason) =>
+              cancelOrder(orderId, tableId, reason)
+            }
             onOpenOrderDrawer={(table) => orderDrawer.openDrawer(table)}
           />
         </div>

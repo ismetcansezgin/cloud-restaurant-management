@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -17,7 +18,14 @@ from shared.auth import CurrentUser, get_current_user, require_manager
 from shared.db import get_db_session, get_tenant_db_session, set_tenant_context
 from shared.models import Tenant, User, UserRole
 from shared.qr_protection import extract_client_ip
-from shared.redis_client import claim_jti_revocation, is_jti_revoked, revoke_jti
+from shared.redis_client import (
+    claim_jti_revocation,
+    get_user_revoked_after,
+    is_jti_revoked,
+    publish_session_revocation,
+    revoke_jti,
+    revoke_user_sessions,
+)
 from shared.security import (
     TokenError,
     TokenExpiredError,
@@ -50,6 +58,7 @@ REVOKED_REFRESH_TOKEN_DETAIL = "Refresh token has been revoked."
 INACTIVE_SESSION_DETAIL = "User session is no longer active."
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+logger = logging.getLogger("auth-service.router")
 
 
 def _login_rate_limit_key(client_ip: str, tenant_slug: str, email: str) -> str:
@@ -253,12 +262,20 @@ async def refresh_tokens(
         ) from exc
 
     redis_client = getattr(request.app.state, "redis", None)
-    if redis_client is not None and await is_jti_revoked(redis_client, payload.jti):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=REVOKED_REFRESH_TOKEN_DETAIL,
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if redis_client is not None:
+        if await is_jti_revoked(redis_client, payload.jti):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=REVOKED_REFRESH_TOKEN_DETAIL,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        revoked_after = await get_user_revoked_after(redis_client, payload.sub)
+        if revoked_after is not None and payload.iat <= revoked_after:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=REVOKED_REFRESH_TOKEN_DETAIL,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     tenant = (
         await session.execute(
@@ -380,6 +397,13 @@ async def logout(
         )
         now = int(datetime.now(UTC).timestamp())
         await revoke_jti(redis_client, current_user.jti, max(1, current_user.exp - now))
+        try:
+            await publish_session_revocation(redis_client, jti=current_user.jti)
+        except Exception as exc:
+            logger.warning(
+                "session_revocation_publish_failed",
+                extra={"fields": {"reason": "logout", "error": str(exc)}},
+            )
 
         if body is not None and body.refresh_token:
             try:
@@ -508,6 +532,7 @@ async def create_staff_user(
 )
 async def anonymize_staff_user(
     user_id: UUID,
+    request: Request,
     current_user: Annotated[CurrentUser, Depends(require_manager)],
     session: Annotated[AsyncSession, Depends(get_tenant_db_session)],
 ) -> StaffAnonymizeResponse:
@@ -557,4 +582,30 @@ async def anonymize_staff_user(
     await session.flush()
     if hasattr(session, "commit"):
         await session.commit()
+
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is not None:
+        settings: AuthServiceSettings = (
+            getattr(request.app.state, "settings", None) or AuthServiceSettings()
+        )
+        ttl_seconds = (
+            max(
+                settings.jwt_access_token_expire_minutes * 60,
+                settings.jwt_refresh_token_expire_days * 86400,
+            )
+            + 60
+        )
+        cutoff = await revoke_user_sessions(redis_client, user.id, ttl_seconds)
+        try:
+            await publish_session_revocation(
+                redis_client,
+                user_id=user.id,
+                revoked_after=cutoff,
+            )
+        except Exception as exc:
+            logger.warning(
+                "session_revocation_publish_failed",
+                extra={"fields": {"reason": "user_anonymized", "error": str(exc)}},
+            )
+
     return result

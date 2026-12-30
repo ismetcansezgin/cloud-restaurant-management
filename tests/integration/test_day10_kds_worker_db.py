@@ -284,7 +284,7 @@ async def test_kds_fifo_lifecycle_ready_delivered_and_rls_isolation_live_postgre
     kds_events = [
         json.loads(raw) for ch, raw in fake_redis.published if ch == kds_channel(tenant_a)
     ]
-    assert [ev["event"] for ev in kds_events] == ["order_ready", "order_ready"]
+    assert [ev["event"] for ev in kds_events] == ["order_preparing", "order_ready", "order_ready"]
 
 
 @pytest.mark.asyncio

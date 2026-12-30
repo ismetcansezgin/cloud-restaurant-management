@@ -293,14 +293,14 @@ async def test_isolated_db_fr8_auth_errors_and_frontend_jwt_lifecycle(
             headers={"Authorization": f"Bearer {temp_tokens['access_token']}"},
         )
         assert inactive_me.status_code == 401
-        assert inactive_me.json() == {"detail": EXPECTED_INACTIVE_SESSION_DETAIL}
+        assert inactive_me.json() == {"detail": REVOKED_TOKEN_DETAIL}
 
         inactive_refresh = await client.post(
             "/api/v1/auth/refresh",
             json={"refresh_token": temp_tokens["refresh_token"]},
         )
         assert inactive_refresh.status_code == 401
-        assert inactive_refresh.json() == {"detail": EXPECTED_INACTIVE_SESSION_DETAIL}
+        assert inactive_refresh.json() == {"detail": EXPECTED_REVOKED_REFRESH_DETAIL}
 
         inactive_login = await client.post(
             "/api/v1/auth/login",
@@ -490,14 +490,17 @@ async def test_live_tls_fr8_auth_errors_and_jwt_lifecycle(live_tls_base_url: str
         assert revoked_refresh.status_code == 401
         assert revoked_refresh.json() == {"detail": EXPECTED_REVOKED_REFRESH_DETAIL}
 
-        with pytest.raises(websockets.exceptions.WebSocketException):
+        with pytest.raises(websockets.exceptions.WebSocketException) as ws_revoked_exc:
             async with websockets.connect(
                 f"{wss_base}/ws?token={access_2}&channels=tables,kds",
                 ssl=ssl_ctx,
                 open_timeout=10,
                 ping_interval=None,
-            ):
-                pass
+            ) as revoked_ws:
+                await asyncio.wait_for(revoked_ws.recv(), timeout=5.0)
+        if isinstance(ws_revoked_exc.value, websockets.exceptions.ConnectionClosed):
+            assert ws_revoked_exc.value.rcvd is not None
+            assert ws_revoked_exc.value.rcvd.code == 4401
 
         # 3. Cross-service missing/malformed/tampered/alg=none Bearer checks
         tampered_tok = build_tampered_tenant_jwt(access_1, uuid4())
@@ -577,14 +580,14 @@ async def test_live_tls_fr8_auth_errors_and_jwt_lifecycle(live_tls_base_url: str
             headers={"Authorization": f"Bearer {temp_tokens_2['access_token']}"},
         )
         assert deactivated_me.status_code == 401
-        assert deactivated_me.json() == {"detail": EXPECTED_INACTIVE_SESSION_DETAIL}
+        assert deactivated_me.json() == {"detail": REVOKED_TOKEN_DETAIL}
 
         deactivated_ref = await client.post(
             f"{api_base}/auth/refresh",
             json={"refresh_token": temp_tokens_2["refresh_token"]},
         )
         assert deactivated_ref.status_code == 401
-        assert deactivated_ref.json() == {"detail": EXPECTED_INACTIVE_SESSION_DETAIL}
+        assert deactivated_ref.json() == {"detail": EXPECTED_REVOKED_REFRESH_DETAIL}
 
         # Clean up manager probe token
         await client.post(

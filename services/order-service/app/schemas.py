@@ -20,7 +20,7 @@ class OrderItemIn(BaseModel):
     """Single menu line item requested in a Waiter or QR order."""
 
     menu_item_id: UUID
-    quantity: int = Field(..., ge=1)
+    quantity: int = Field(..., ge=1, le=999)
     notes: str | None = Field(default=None, max_length=250)
 
     @field_validator("notes")
@@ -28,6 +28,8 @@ class OrderItemIn(BaseModel):
     def normalize_notes(cls, value: str | None) -> str | None:
         if value is None:
             return None
+        if "\x00" in value:
+            raise ValueError("Notes must not contain NUL characters.")
         normalized = value.strip()
         return normalized or None
 
@@ -118,6 +120,8 @@ class OrderCancelRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def strip_non_empty_reason(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Cancellation reason must not contain NUL characters.")
         normalized = value.strip()
         if not normalized:
             raise ValueError("Cancellation reason is required.")

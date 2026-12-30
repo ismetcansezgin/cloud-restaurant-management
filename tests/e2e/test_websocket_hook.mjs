@@ -447,3 +447,77 @@ test("useWebSocket hook and hooks barrel match expected exports and wiring", () 
   );
   assert.match(barrelSource, /\buseWebSocket\b/);
 });
+
+test("parseWsInboundMessage handles order_preparing, resync_required, and server_shutdown", () => {
+  const preparing = parseWsInboundMessage({
+    event: "order_preparing",
+    tenant_id: "tenant-1",
+    order_id: "ord-1",
+    table_id: "tbl-1",
+    table_number: 5,
+    table_name: "Table 5",
+    status: "preparing",
+    timestamp: "2026-12-30T12:00:00Z",
+  });
+  assert.equal(preparing?.event, "order_preparing");
+
+  const resync = parseWsInboundMessage({
+    type: "resync_required",
+    reason: "pubsub_reconnected",
+    timestamp: "2026-12-30T12:00:01Z",
+  });
+  assert.deepEqual(resync, {
+    type: "resync_required",
+    reason: "pubsub_reconnected",
+    timestamp: "2026-12-30T12:00:01Z",
+  });
+
+  const shutdown = parseWsInboundMessage({
+    type: "server_shutdown",
+    reason: "Server shutting down",
+    reconnect: true,
+    timestamp: "2026-12-30T12:00:02Z",
+  });
+  assert.deepEqual(shutdown, {
+    type: "server_shutdown",
+    reason: "Server shutting down",
+    reconnect: true,
+    timestamp: "2026-12-30T12:00:02Z",
+  });
+});
+
+test("RealtimeSocketClient invokes onResyncRequired and records server_shutdown status", () => {
+  const mock = createMockSocketFactory();
+  const timers = createFakeTimers();
+  let resyncReason = null;
+
+  const client = new RealtimeSocketClient({
+    url: "wss://localhost/ws",
+    role: "chef",
+    getToken: () => "tok-123",
+    createSocket: mock.createSocket,
+    onResyncRequired: (reason) => {
+      resyncReason = reason ?? "default";
+    },
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    setIntervalFn: timers.setIntervalFn,
+    clearIntervalFn: timers.clearIntervalFn,
+  });
+
+  client.connect();
+  mock.sockets[0].triggerOpen();
+  mock.sockets[0].triggerMessage({
+    type: "resync_required",
+    reason: "pubsub_reconnected",
+  });
+  assert.equal(resyncReason, "pubsub_reconnected");
+
+  mock.sockets[0].triggerMessage({
+    type: "server_shutdown",
+    reason: "Rolling deploy",
+    reconnect: true,
+  });
+  assert.equal(client.getSnapshot().lastError, "Rolling deploy");
+  client.disconnect();
+});
