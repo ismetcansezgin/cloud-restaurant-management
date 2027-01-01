@@ -64,9 +64,6 @@ interface PortalShellCardProps {
 
 function PortalShellCard({
   title,
-  route,
-  roles,
-  requirements,
   description,
   showSession = true,
   children,
@@ -75,34 +72,31 @@ function PortalShellCard({
   const currentUser = showSession ? user : null;
 
   return (
-    <section className="rounded-xl border border-line-subtle bg-surface-elevated p-6 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line-subtle pb-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
-            {route}
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">{title}</h1>
+    <section className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line-subtle pb-4">
+        <div className="min-w-0 max-w-2xl">
+          <h1 className="text-2xl font-bold tracking-tight text-ink-primary sm:text-[1.75rem]">
+            {title}
+          </h1>
           <p className="mt-1 text-sm text-ink-secondary">{description}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          <Badge variant="neutral" size="sm">
-            Roles: {roles}
-          </Badge>
-          <Badge variant="brand" size="sm">
-            {requirements}
-          </Badge>
-        </div>
-      </div>
 
-      {currentUser && (
-        <div className="mt-4 rounded-lg border border-line-subtle bg-surface-muted px-4 py-2.5 text-xs text-ink-secondary">
-          Signed in as{" "}
-          <strong className="text-ink-primary">{currentUser.full_name}</strong>{" "}
-          ({currentUser.role}) — {currentUser.tenant_name}
-        </div>
-      )}
+        {currentUser && (
+          <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line-subtle bg-surface-elevated px-3.5 py-1.5 text-xs text-ink-secondary shadow-sm">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-brand-primary"
+            />
+            <strong className="font-semibold text-ink-primary">
+              {currentUser.full_name}
+            </strong>
+            <span aria-hidden="true">·</span>
+            <span>{currentUser.tenant_name}</span>
+          </div>
+        )}
+      </header>
 
-      <div className="mt-5">{children}</div>
+      <div>{children}</div>
     </section>
   );
 }

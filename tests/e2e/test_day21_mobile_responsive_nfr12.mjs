@@ -23,7 +23,7 @@ test("index.html enables viewport-fit=cover and mobile metadata without blocking
   assert.match(content, /viewport-fit=cover/);
   assert.doesNotMatch(content, /user-scalable=no|maximum-scale=1/);
 
-  assert.match(html, /<meta\s+name=["']theme-color["']\s+content=["']#0f766e["']/i);
+  assert.match(html, /<meta\s+name=["']theme-color["']\s+content=["']#b84a27["']/i);
   assert.match(html, /<meta\s+name=["']mobile-web-app-capable["']\s+content=["']yes["']/i);
   assert.match(
     html,

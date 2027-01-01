@@ -26,7 +26,7 @@ const URGENCY_STYLES: Record<
 > = {
   normal: {
     card: "border-line-subtle bg-surface-elevated",
-    bar: "bg-teal-500",
+    bar: "bg-brand-primary",
     timer: "border-line-subtle bg-surface-muted text-ink-primary",
   },
   warning: {
@@ -69,7 +69,7 @@ export function KdsTicketCard({
       data-order-status={order.status}
       data-order-source={order.source}
       data-urgency={urgency}
-      className={`flex flex-col overflow-hidden rounded-xl border shadow-sm transition-all ${
+      className={`flex flex-col overflow-hidden rounded-2xl border shadow-card transition-all duration-150 ${
         styles.card
       } ${
         isNewPulse
@@ -117,7 +117,7 @@ export function KdsTicketCard({
 
         <div
           aria-label="Elapsed kitchen time"
-          className={`rounded-lg border px-2.5 py-1 text-right font-mono text-sm font-bold ${styles.timer}`}
+          className={`rounded-lg border px-2.5 py-1 text-right font-mono text-sm font-bold tabular-nums ${styles.timer}`}
         >
           {formatElapsedTimer(elapsedSeconds)}
         </div>
