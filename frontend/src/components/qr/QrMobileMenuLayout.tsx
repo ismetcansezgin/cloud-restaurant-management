@@ -153,33 +153,26 @@ export function QrMobileMenuLayout({
   return (
     <div className={`min-w-0 overflow-x-clip space-y-4 pb-28 ${className}`}>
       {/* Restaurant & Table Header Card */}
-      <section className="rounded-2xl border border-line-subtle bg-surface-elevated p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <section className="rounded-2xl border border-line-subtle bg-surface-elevated p-5 shadow-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-primary">
-              Customer QR Self-Ordering
-            </p>
-            <h1 className="mt-0.5 break-words text-xl font-bold tracking-tight text-ink-primary">
+            <h1 className="break-words text-2xl font-bold tracking-tight text-ink-primary">
               {menu.tenant_name}
             </h1>
-            <p className="mt-0.5 break-words text-xs text-ink-secondary">
-              {menu.table_name} (Table #{menu.table_number}) · Currency:{" "}
-              {menu.currency}
+            <p className="mt-1 break-words text-sm text-ink-secondary">
+              {menu.table_name} · Table #{menu.table_number}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="brand" size="sm">
-              Zero-Login QR Menu
-            </Badge>
             {isDemoMode && (
               <Badge variant="warning" size="sm">
                 Demo Preview
               </Badge>
             )}
             {tokenLabel && (
-              <span className="max-w-[160px] truncate rounded-full border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">
-                Token: {tokenLabel}
+              <span className="max-w-[160px] truncate rounded-full border border-line-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-ink-secondary">
+                {tokenLabel}
               </span>
             )}
             {onRefreshMenu && (
@@ -187,7 +180,7 @@ export function QrMobileMenuLayout({
                 type="button"
                 onClick={onRefreshMenu}
                 disabled={isRefreshingMenu}
-                className="rounded-lg border border-line-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-semibold text-ink-primary hover:bg-surface-base disabled:opacity-60"
+                className="rounded-lg border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors duration-150 hover:bg-surface-base disabled:opacity-60"
               >
                 {isRefreshingMenu ? "Refreshing..." : "Refresh Menu"}
               </button>
@@ -315,10 +308,10 @@ export function QrMobileMenuLayout({
                 role="listitem"
                 data-menu-item-id={item.id}
                 data-sold-out={String(item.is_sold_out)}
-                className={`rounded-2xl border p-4 shadow-sm transition-opacity ${
+                className={`rounded-2xl border p-4 shadow-card transition-all duration-150 ${
                   item.is_sold_out
-                    ? "border-line-subtle bg-surface-muted/70 opacity-85"
-                    : "border-line-subtle bg-surface-elevated"
+                    ? "border-line-subtle bg-surface-muted/70 opacity-80"
+                    : "border-line-subtle bg-surface-elevated hover:border-brand-primary/40 hover:shadow-card-hover"
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">

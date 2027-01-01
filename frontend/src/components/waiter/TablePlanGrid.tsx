@@ -222,7 +222,7 @@ export function TablePlanGrid({
                 data-table-id={table.id}
                 data-table-number={table.table_number}
                 data-table-status={table.status}
-                className={`group flex flex-col overflow-hidden rounded-xl border shadow-sm transition-all ${
+                className={`group flex flex-col overflow-hidden rounded-2xl border shadow-card transition-all duration-150 hover:shadow-card-hover ${
                   meta.cardClass
                 } ${
                   isSelected
@@ -300,7 +300,7 @@ export function TablePlanGrid({
                 </button>
 
                 {(showSeatAction || showOrderAction) && (
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-current/15 bg-white/40 px-3 py-2 dark:bg-slate-950/30">
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-current/15 bg-surface-elevated/75 px-3 py-2">
                     {showSeatAction && (
                       <button
                         type="button"

@@ -5,6 +5,15 @@ const config: Config = {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Plus Jakarta Sans"', "system-ui", "-apple-system", "sans-serif"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
+      },
+      boxShadow: {
+        card: "0 1px 2px rgba(28, 25, 23, 0.05), 0 4px 12px rgba(28, 25, 23, 0.04)",
+        "card-hover":
+          "0 2px 6px rgba(28, 25, 23, 0.07), 0 10px 24px rgba(28, 25, 23, 0.06)",
+      },
       colors: {
         surface: {
           base: "rgb(var(--color-surface-base) / <alpha-value>)",

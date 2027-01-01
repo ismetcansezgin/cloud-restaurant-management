@@ -11,7 +11,6 @@ import {
   type AuthGatewayHealth,
   type LoginFieldErrors,
 } from "@/lib/auth";
-import { ENV } from "@/lib/env";
 import { resolvePostLoginRedirect } from "@/lib/routeAccess";
 
 type TenantSelection = (typeof TENANT_PRESETS)[number]["slug"] | "custom";
@@ -19,13 +18,6 @@ type TenantSelection = (typeof TENANT_PRESETS)[number]["slug"] | "custom";
 interface LoginLocationState {
   from?: string;
 }
-
-const ROLE_ROUTE_BADGES = [
-  { role: "Waiter", route: "/waiter" },
-  { role: "Chef", route: "/kds" },
-  { role: "Cashier", route: "/cashier" },
-  { role: "Manager", route: "/manager" },
-] as const;
 
 /**
  * Staff authentication screen (`FR-8`, `NFR-4`, `NFR-5`) with tenant selector,
@@ -152,42 +144,58 @@ export function LoginPage() {
   };
 
   return (
-    <section className="mx-auto max-w-md py-4 sm:py-8">
-      <div className="rounded-xl border border-line-subtle bg-surface-elevated p-6 shadow-sm sm:p-8">
-        <div className="border-b border-line-subtle pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
-              /login · FR-8 · NFR-4 · NFR-5
-            </p>
+    <section className="mx-auto max-w-md py-6 sm:py-12">
+      <div className="rounded-2xl border border-line-subtle bg-surface-elevated p-6 shadow-card sm:p-8">
+        <div className="border-b border-line-subtle pb-5">
+          <div className="flex items-start justify-between gap-3">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-primary text-brand-contrast shadow-sm"
+            >
+              <svg
+                className="h-6 w-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 5a2 2 0 1 0 0 4" />
+                <path d="M4 17a8 8 0 0 1 16 0" />
+                <path d="M2 17h20" />
+                <path d="M5 20h14" />
+              </svg>
+            </span>
             <div className="flex items-center gap-1.5">
               {isCheckingGateway ? (
                 <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary">
-                  Checking TLS...
+                  Connecting...
                 </span>
               ) : gatewayHealth?.ok ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
                   <span
                     aria-hidden="true"
                     className="h-1.5 w-1.5 rounded-full bg-emerald-500"
                   />
-                  Auth Gateway: Online
+                  Online
                 </span>
               ) : (
                 <>
                   <span
                     title={gatewayHealth?.detail}
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
                   >
                     <span
                       aria-hidden="true"
                       className="h-1.5 w-1.5 rounded-full bg-amber-500"
                     />
-                    Offline / Untrusted TLS
+                    Offline
                   </span>
                   <button
                     type="button"
                     onClick={() => void probeGateway()}
-                    className="rounded border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-primary hover:opacity-90"
+                    className="rounded-md border border-line-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-primary hover:bg-surface-base"
                   >
                     Retry
                   </button>
@@ -195,11 +203,11 @@ export function LoginPage() {
               )}
             </div>
           </div>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-ink-primary">
             Staff Sign-In
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
-            Select your restaurant and sign in with your staff credentials.
+            Choose your restaurant and sign in to open your workspace.
           </p>
         </div>
 
@@ -228,7 +236,7 @@ export function LoginPage() {
                 clearFieldError("tenant_slug");
                 setSubmitError(null);
               }}
-              className="mt-1.5 w-full rounded-lg border border-line-subtle bg-surface-base px-3 py-2 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+              className="mt-1.5 w-full rounded-xl border border-line-subtle bg-surface-base px-3.5 py-2.5 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
             >
               {TENANT_PRESETS.map((tenant) => (
                 <option key={tenant.slug} value={tenant.slug}>
@@ -304,7 +312,7 @@ export function LoginPage() {
               }}
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={fieldErrors.email ? "email-error" : undefined}
-              className="mt-1.5 w-full rounded-lg border border-line-subtle bg-surface-base px-3 py-2 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+              className="mt-1.5 w-full rounded-xl border border-line-subtle bg-surface-base px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
             />
             {fieldErrors.email && (
               <p
@@ -340,7 +348,7 @@ export function LoginPage() {
                 aria-describedby={
                   fieldErrors.password ? "password-error" : undefined
                 }
-                className="w-full rounded-lg border border-line-subtle bg-surface-base py-2 pl-3 pr-16 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+                className="w-full rounded-xl border border-line-subtle bg-surface-base py-2.5 pl-3.5 pr-16 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
               />
               <button
                 type="button"
@@ -364,38 +372,11 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full rounded-lg bg-brand-primary px-4 py-2.5 text-sm font-semibold text-brand-contrast transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-2 w-full rounded-xl bg-brand-primary px-4 py-3 text-sm font-semibold text-brand-contrast shadow-sm transition-opacity duration-150 hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? "Signing in..." : "Sign In"}
           </button>
         </form>
-
-        <div className="mt-6 border-t border-line-subtle pt-4">
-          <p className="text-xs font-medium text-ink-secondary">
-            Role Landing Redirects
-          </p>
-          <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
-            {ROLE_ROUTE_BADGES.map((item) => (
-              <div
-                key={item.role}
-                className="flex items-center justify-between rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1.5"
-              >
-                <span className="font-medium text-ink-primary">
-                  {item.role}
-                </span>
-                <code className="font-mono text-ink-secondary">
-                  {item.route}
-                </code>
-              </div>
-            ))}
-          </div>
-          <p className="mt-3 text-[11px] text-ink-secondary">
-            Endpoint:{" "}
-            <code className="font-mono text-ink-primary">
-              {ENV.apiBaseUrl}/auth/login
-            </code>
-          </p>
-        </div>
       </div>
     </section>
   );

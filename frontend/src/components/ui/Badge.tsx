@@ -16,11 +16,11 @@ const VARIANT_CLASSES: Record<
 > = {
   neutral: {
     pill: "border-line-subtle bg-surface-muted text-ink-secondary",
-    dot: "bg-slate-400",
+    dot: "bg-ink-secondary/70",
   },
   brand: {
-    pill: "border-teal-300 bg-teal-50 text-teal-900 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200",
-    dot: "bg-teal-500",
+    pill: "border-brand-primary/30 bg-brand-primary/10 text-brand-primary",
+    dot: "bg-brand-primary",
   },
   success: {
     pill: "border-table-emptyBorder bg-table-emptyBg text-table-emptyFg",

@@ -84,18 +84,34 @@ export function AppShell() {
       data-role-shell={currentUser?.role ?? "guest"}
       className="min-h-dvh-safe overflow-x-clip bg-surface-base text-ink-primary transition-colors"
     >
-      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/95 pt-safe backdrop-blur-sm">
+      <header className="sticky top-0 z-20 border-b border-line-subtle bg-surface-elevated/90 pt-safe backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-primary text-sm font-bold text-brand-contrast">
-              CR
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-primary text-brand-contrast shadow-sm"
+            >
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 5a2 2 0 1 0 0 4" />
+                <path d="M4 17a8 8 0 0 1 16 0" />
+                <path d="M2 17h20" />
+                <path d="M5 20h14" />
+              </svg>
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className="text-sm font-semibold leading-tight">
+                <p className="text-sm font-bold tracking-tight leading-tight">
                   {roleConfig
                     ? roleConfig.workspaceTitle
-                    : "Cloud Restaurant SaaS"}
+                    : "Bistro Ops"}
                 </p>
                 {roleConfig && (
                   <Badge variant={roleConfig.badgeVariant} size="sm">
@@ -106,24 +122,24 @@ export function AppShell() {
               <p className="text-xs text-ink-secondary">
                 {roleConfig
                   ? roleConfig.subtitle
-                  : "Multi-Tenant Order & KDS"}
+                  : "Hospitality Order & Kitchen Suite"}
               </p>
             </div>
           </div>
 
           <nav
             aria-label="Primary routes"
-            className="hidden flex-wrap items-center gap-1.5 md:flex"
+            className="hidden flex-wrap items-center gap-1 rounded-xl border border-line-subtle bg-surface-muted/70 p-1 md:flex"
           >
             {navLinks.map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}
                 className={({ isActive }) =>
-                  `rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
+                  `rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 sm:text-sm ${
                     isActive
-                      ? "bg-brand-primary text-brand-contrast"
-                      : "text-ink-secondary hover:bg-surface-muted hover:text-ink-primary"
+                      ? "bg-brand-primary text-brand-contrast shadow-sm"
+                      : "text-ink-secondary hover:bg-surface-elevated/80 hover:text-ink-primary"
                   }`
                 }
               >
@@ -136,17 +152,17 @@ export function AppShell() {
             {currentUser && (
               <>
                 <WsConnectionBadge />
-                <span className="hidden rounded-md border border-line-subtle bg-surface-muted px-2.5 py-1 text-xs text-ink-secondary lg:inline-block">
-                  <strong className="text-ink-primary">
+                <span className="hidden rounded-lg border border-line-subtle bg-surface-muted/80 px-2.5 py-1.5 text-xs text-ink-secondary lg:inline-block">
+                  <strong className="font-semibold text-ink-primary">
                     {currentUser.full_name}
                   </strong>{" "}
-                  · {currentUser.role} · {currentUser.tenant_name}
+                  · {currentUser.tenant_name}
                 </span>
                 <button
                   type="button"
                   onClick={handleSignOut}
                   disabled={isSigningOut}
-                  className="min-h-[36px] rounded-md border border-line-subtle bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted disabled:opacity-60"
+                  className="min-h-[36px] rounded-lg border border-line-subtle bg-surface-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors duration-150 hover:bg-surface-muted disabled:opacity-60"
                 >
                   {isSigningOut ? "Signing out..." : "Sign Out"}
                 </button>
@@ -156,10 +172,38 @@ export function AppShell() {
             <button
               type="button"
               onClick={toggleTheme}
-              className="min-h-[36px] rounded-md border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-primary hover:opacity-90"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line-subtle bg-surface-muted px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors duration-150 hover:bg-surface-elevated"
               aria-label="Toggle color theme"
             >
-              {theme === "dark" ? "Light Mode" : "Dark Mode"}
+              {theme === "dark" ? (
+                <svg
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              )}
+              <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
             </button>
 
             <button

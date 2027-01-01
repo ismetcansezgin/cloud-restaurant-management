@@ -3,16 +3,16 @@
 @tailwind utilities;
 
 :root {
-  --color-surface-base: 248 250 252;
-  --color-surface-elevated: 255 255 255;
-  --color-surface-muted: 241 245 249;
-  --color-ink-primary: 15 23 42;
-  --color-ink-secondary: 71 85 105;
-  --color-line-subtle: 203 213 225;
-  --color-brand-primary: 15 118 110;
-  --color-brand-contrast: 255 255 255;
+  --color-surface-base: 247 244 239;
+  --color-surface-elevated: 255 253 250;
+  --color-surface-muted: 239 234 226;
+  --color-ink-primary: 28 25 23;
+  --color-ink-secondary: 102 94 87;
+  --color-line-subtle: 221 214 204;
+  --color-brand-primary: 184 74 39;
+  --color-brand-contrast: 255 253 250;
 
-  /* Color-coded Table Status Badges (FR-5) — Light High-Contrast */
+  /* Color-coded Table Status Badges (FR-5) — Light High-Contrast (AAA >= 7:1) */
   --color-table-empty-bg: 220 252 231;
   --color-table-empty-fg: 20 83 45;
   --color-table-empty-border: 134 239 172;
@@ -27,16 +27,16 @@
 }
 
 .dark {
-  --color-surface-base: 9 14 23;
-  --color-surface-elevated: 17 24 39;
-  --color-surface-muted: 30 41 59;
-  --color-ink-primary: 248 250 252;
-  --color-ink-secondary: 148 163 184;
-  --color-line-subtle: 51 65 85;
-  --color-brand-primary: 20 184 166;
-  --color-brand-contrast: 9 14 23;
+  --color-surface-base: 19 17 16;
+  --color-surface-elevated: 29 26 24;
+  --color-surface-muted: 42 38 35;
+  --color-ink-primary: 247 244 239;
+  --color-ink-secondary: 168 160 151;
+  --color-line-subtle: 64 58 53;
+  --color-brand-primary: 224 114 74;
+  --color-brand-contrast: 19 17 16;
 
-  /* Color-coded Table Status Badges (FR-5) — Dark High-Contrast */
+  /* Color-coded Table Status Badges (FR-5) — Dark High-Contrast (AAA >= 7:1) */
   --color-table-empty-bg: 6 78 59;
   --color-table-empty-fg: 167 243 208;
   --color-table-empty-border: 16 185 129;
@@ -61,6 +61,21 @@
     overflow-x: clip;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
+    caret-color: rgb(var(--color-brand-primary));
+  }
+
+  ::selection {
+    background-color: rgb(var(--color-brand-primary) / 0.18);
+    color: rgb(var(--color-ink-primary));
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--color-brand-primary) / 0.65);
+    outline-offset: 2px;
+  }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 
   button,
